@@ -2,6 +2,8 @@
 /* ================= base ================= */
 const API = 'https://baylcjfedxnjnjkvaufw.supabase.co/functions/v1/ntsync';
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+// não abre dentro de outro site (moldura/iframe): evita que um site falso esconda o painel e faça você clicar sem ver
+if (window.top !== window.self) { document.documentElement.innerHTML = ''; try { window.top.location = window.location.href } catch (e) { } throw new Error('painel não abre dentro de outro site') }
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DAY = 864e5;
 const LS = (() => { try { return window.localStorage } catch (e) { return {} } })();
@@ -1281,7 +1283,9 @@ function backupSave() {
 function backupOpen() {
   const i = document.createElement('input'); i.type = 'file'; i.accept = '.json,application/json';
   i.onchange = async () => {
-    const f = i.files[0]; if (!f) return; let o; try { o = JSON.parse(await f.text()) } catch (e) { return toast('Arquivo inválido.', 1) }
+    const f = i.files[0]; if (!f) return;
+    if (!/\.json$/i.test(f.name) || f.size > 5e6) return toast('Escolha o arquivo .json da cópia (até 5 MB).', 1);
+    let o; try { o = JSON.parse(await f.text()) } catch (e) { return toast('Arquivo inválido.', 1) }
     const r = o && o.ntplay == 'servidores' && o.data && o.data.id == SRV_ID ? o.data : null; if (!r) return toast('Este arquivo não é uma cópia dos servidores.', 1);
     const n = (r.servers || []).reduce((a, s) => a + (s.plans || []).length, 0);
     if (!await confirmBox('Abrir cópia', `A cópia de ${fmtDT(o.t)} tem ${n} cliente(s). Ela substitui tudo o que está neste site agora.`, 'Substituir', 1)) return;

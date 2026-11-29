@@ -3,7 +3,10 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 // NTPlay: acesso por conta (criada pelo administrador, com validade) + sincronização de um blob JÁ CRIPTOGRAFADO no aparelho.
 // O servidor nunca vê a senha nem o conteúdo.
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-const H = { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, authorization" };
+// CORS aberto de propósito: não há cookie nem sessão no navegador (usuário/senha vão no corpo), então restringir a origem
+// não protege nada e quebraria o app de PC (file://) e o de celular (capacitor://). Quem não é navegador ignora CORS de qualquer jeito.
+const H = { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, authorization",
+  "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 const out = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: H });
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 const sha = async (s: string) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
@@ -32,6 +35,8 @@ async function hit(k: string, win: number) {
   if (Math.random() < 0.05) await db.from("ntplay_attempts").delete().lt("until", Date.now() - DAY); // limpeza
 }
 const clearHit = (k: string) => db.from("ntplay_attempts").delete().eq("k", k);
+// registro de segurança: uma linha JSON por evento suspeito, nos Logs da função no painel do Supabase (busque "SEG")
+const seg = (ev: string, d: Record<string, unknown>) => console.warn(JSON.stringify({ SEG: ev, t: new Date().toISOString(), ...d }));
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return out({});
@@ -42,17 +47,20 @@ Deno.serve(async (req) => {
 
   // ---------------- painel do administrador ----------------
   if (a === "adm") {
-    // chave de administrador: 5 erros do mesmo endereço → bloqueado por 30 min.
-    // Teto geral: 100 erros seguidos de qualquer lugar (sem pausa de 30 min) → painel fechado por 30 min.
+    // chave de administrador: 5 erros do mesmo endereço → esse endereço fica bloqueado por 30 min.
+    // Não existe mais trava geral: ela deixava qualquer pessoa trancar o dono fora do painel mandando chaves erradas.
+    // Contra tentativas espalhadas, a defesa é a chave longa (mínimo 16 caracteres) e o registro "SEG" nos logs.
     const ip = ipOf(req);
-    const kIp = "adm:" + ip, kAll = "adm:*";
-    if (await blocked([[kIp, 5], [kAll, 100]])) return out({ err: "bloqueado", msg: "Muitas tentativas erradas. Tente de novo em 30 minutos." }, 429);
+    const kIp = "adm:" + ip;
+    if (await blocked([[kIp, 5]])) { seg("admin_bloqueado", { ip }); return out({ err: "bloqueado", msg: "Muitas tentativas erradas. Tente de novo em 30 minutos." }, 429); }
     if (ADMIN.length < 16 || !same(String(b.adm ?? ""), ADMIN)) {
-      await hit(kIp, 30 * MIN); await hit(kAll, 30 * MIN);
-      return out({ err: "admin", msg: "Chave de administrador incorreta." }, 401);
+      await hit(kIp, 30 * MIN);
+      seg(ADMIN.length < 16 ? "admin_chave_curta_no_servidor" : "admin_chave_errada", { ip });
+      return out({ err: "admin", msg: ADMIN.length < 16 ? "A chave de administrador do servidor é curta demais (mínimo 16 caracteres). Troque NT_ADMIN_KEY no Supabase." : "Chave de administrador incorreta." }, 401);
     }
     await clearHit(kIp);
     const op = String(b.op ?? "");
+    if (!["list", "gget"].includes(op)) seg("admin_acao", { ip, op, u: String(b.u ?? "").slice(0, 32) });
     const u = String(b.u ?? "").trim().toLowerCase();
     const days = Math.max(1, Math.min(3650, Math.floor(Number(b.days) || 0)));
     if (op === "list") {
@@ -126,13 +134,14 @@ Deno.serve(async (req) => {
   // trava por endereço + usuário (8 erros → 15 min): quem erra de outro lugar não tranca o cliente de verdade.
   // A conta inteira só trava com 50 erros seguidos vindos de qualquer lugar (ataque espalhado).
   const kLog = "log:" + ipOf(req) + ":" + u, kAcc = "acc:" + u;
-  if (await blocked([[kLog, 8], [kAcc, 50]])) return out({ err: "bloqueado", msg: "Muitas tentativas. Tente de novo em alguns minutos." }, 429);
+  if (await blocked([[kLog, 8], [kAcc, 50]])) { seg("login_bloqueado", { ip: ipOf(req), u }); return out({ err: "bloqueado", msg: "Muitas tentativas. Tente de novo em alguns minutos." }, 429); }
   const { data: row } = await db.from("ntplay_accounts").select("*").eq("username", u).maybeSingle();
   if (!row) { await hit(kLog, 15 * MIN); return out({ err: "login", msg: "Usuário ou senha incorretos." }, 401); }
   if (row.locked_until && new Date(row.locked_until).getTime() > Date.now()) return out({ err: "bloqueado", msg: "Muitas tentativas. Tente de novo em alguns minutos." }, 429);
   const ok = same(await sha(row.salt + k), row.hash);
   if (!ok) {
     await hit(kLog, 15 * MIN); await hit(kAcc, 60 * MIN);
+    seg("login_senha_errada", { ip: ipOf(req), u });
     return out({ err: "login", msg: "Usuário ou senha incorretos." }, 401);
   }
   await clearHit(kLog);
@@ -163,7 +172,7 @@ Deno.serve(async (req) => {
   if (a === "put") {
     const d = String(b.data ?? "");
     if (d.length > MAX_DATA) return out({ err: "grande", msg: "Dados grandes demais." }, 413);
-    const ts = Number(b.ts) || Date.now();
+    let ts = Math.floor(Number(b.ts)); if (!(ts > 0 && ts < Date.now() + DAY)) ts = Date.now(); // valida a data enviada
     await db.from("ntplay_accounts").update({ data: d, ts }).eq("username", u);
     return out({ ok: true, ts, exp });
   }
