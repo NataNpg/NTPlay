@@ -593,7 +593,6 @@ function renderWa() {
   const due = waDue(), t = todayISO(), pend = due.filter(x => x.p.warned != t);
   const nb = $('.nav[data-tab="srv"]'); let bd = nb && nb.querySelector('.bdg'); if (nb && !bd) { bd = document.createElement('span'); nb.appendChild(bd) }
   if (bd) { bd.className = 'bdg y'; bd.textContent = pend.length || '' }
-  if (pend.length && !renderWa.shown) { renderWa.shown = 1; toast(pend.length + ' cliente(s) para avisar no WhatsApp.') }
   return `<div class="card wa ${due.length ? '' : 'ok'}"><div class="gah"><svg class="i" viewBox="0 0 24 24" style="color:var(--gr)"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 9.5c.5 2 2 3.6 4.5 4.5"/></svg>
     <h3>Avisos de vencimento</h3><span class="muted">${due.length ? `${pend.length} para avisar hoje · vence em até ${waDays()} dias ou já venceu` : 'Ninguém vencendo nos próximos ' + waDays() + ' dias.'}</span><span class="sp"></span><button class="bt sm" data-sa="wacfg">${SVG_ED}Mensagem</button></div>
     ${due.length ? `<div class="gai">${due.map(({ sv, p }) => { const i = rowInfo(p), done = p.warned == t;
@@ -707,48 +706,63 @@ async function payCheck() {
     await saveGroups(next, [n ? `${n} cliente(s) chegaram no vencimento e voltaram para "A receber".` : '', n2 ? `${n2} pagamento(s) antigo(s) foram para a data certa (lançamento ou renovação).` : ''].filter(Boolean).join(' '));
   } catch (e) { } PAY_BUSY = false;
 }
+const SVG_DOTS = '<svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>';
+const fmtDM = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '';
+let SOPEN = null; // no celular: cliente com os botões abertos
+function srvMenu(btn, items) {
+  $$('#t-srv .pmenu').forEach(x => x.remove());
+  const m = document.createElement('div'); m.className = 'pmenu';
+  m.innerHTML = items.map(x => x == '-' ? '<hr>' : x.href ? `<a href="${esc(x.href)}" target="_blank" rel="noopener">${esc(x.l)}</a>` : `<button ${x.attrs} class="${x.cls || ''}">${esc(x.l)}</button>`).join('');
+  $('#t-srv').appendChild(m);
+  const r = btn.getBoundingClientRect(), w = 210, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + 'px';
+  m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 4) : r.bottom + 4) + 'px';
+  setTimeout(() => { const off = e => { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('click', off, true); removeEventListener('scroll', cls, true) } }, cls = () => { m.remove(); removeEventListener('scroll', cls, true) }; document.addEventListener('click', off, true); addEventListener('scroll', cls, true) }, 0);
+}
 function renderSrv() {
   if (!GLOADED) return;
   const COL = colGet();
-  const SV = srvList(), q = SQ.toLowerCase();
+  const SV = srvList(), q = nrm(SQ);
   $('#sWa').innerHTML = renderWa();
-  let nCli = 0, tCob = 0, tPag = 0, nExp = 0, nSoon = 0, tDes = 0, tRec = 0;
-  SV.forEach(sv => (sv.plans || []).forEach(p => { const i = rowInfo(p); nCli++; tCob += netOf(p); tDes += discOf(p); tPag += p.cost || 0; if (!p.paid) tRec += netOf(p); if (i.k == 'exp') nExp++; if (i.k == 'soon') nSoon++ }));
-  const pq = nrm(PQ), SVv = pq ? SV.filter(sv => nrm(sv.name + ' ' + (sv.url || '')).includes(pq)) : SV;
-  $('#sPQn').textContent = pq ? SVv.length + ' de ' + SV.length : '';
-  $('#t-srv').classList.toggle('psearch', !!pq); // buscando painel: esconde avisos e números para o resultado ficar logo abaixo
+  const cnt = { all: 0, exp: 0, soon: 0, ok: 0, none: 0, rcv: 0, free: 0 }; let tRec = 0;
+  SV.forEach(sv => (sv.plans || []).forEach(p => { const i = rowInfo(p); cnt.all++; cnt[i.k]++; if (p.free) cnt.free++; else if (!p.paid) { cnt.rcv++; tRec += netOf(p) } }));
+  const pq = nrm(PQ), pMatch = sv => nrm(sv.name + ' ' + (sv.url || '')).includes(pq), cMatch = p => nrm(p.name + ' ' + (p.note || '')).includes(pq);
+  const SVv = pq ? SV.filter(sv => pMatch(sv) || (sv.plans || []).some(cMatch)) : SV;
+  const nC = pq ? SVv.reduce((n, sv) => n + (pMatch(sv) ? 0 : (sv.plans || []).filter(cMatch).length), 0) : 0;
+  $('#sPQn').textContent = pq ? [SVv.filter(pMatch).length ? SVv.filter(pMatch).length + ' painel' + (SVv.filter(pMatch).length > 1 ? 'éis' : '') : '', nC ? nC + ' cliente' + (nC > 1 ? 's' : '') : ''].filter(Boolean).join(' · ') || 'nada' : '';
+  $('#t-srv').classList.toggle('psearch', !!pq);
+  const A = (sv, p) => `data-s="${esc(sv.id)}" data-p="${esc(p.id)}"`;
   const cards = SVv.map(sv => {
     const all = (sv.plans || []).map(p => ({ p, i: rowInfo(p) }));
-    const rows = all.filter(({ p, i }) => (SF == 'all' || i.k == SF || (SF == 'rcv' && !p.paid && !p.free) || (SF == 'free' && p.free)) && (!q || (p.name + ' ' + (p.note || '')).toLowerCase().includes(q))).sort((a, b) => a.i.d - b.i.d);
+    const rows = all.filter(({ p, i }) => (SF == 'all' || i.k == SF || (SF == 'rcv' && !p.paid && !p.free) || (SF == 'free' && p.free)) && (!q || nrm(p.name + ' ' + (p.note || '')).includes(q)) && (!pq || pMatch(sv) || cMatch(p))).sort((a, b) => a.i.d - b.i.d);
     if ((q || SF != 'all') && !rows.length) return '';
-    const sum = f => all.reduce((n, x) => n + (f(x.p) || 0), 0), sc = sum(p => p.free ? 0 : p.price), sp = sum(p => p.cost), sd = sum(discOf), sn = sum(netOf), sr = sum(p => p.paid ? 0 : netOf(p));
+    const sum = f => all.reduce((n, x) => n + (f(x.p) || 0), 0), sn = sum(netOf), sr = sum(p => p.paid || p.free ? 0 : netOf(p));
     const ex = all.filter(x => x.i.k == 'exp').length;
-    const cl = COL.has(sv.id) && !q && !pq && SF == 'all'; // busca ou filtro abrem tudo
-    // com o valor dos painéis digitado (tudo junto), "Você paga" e "Sobra" por cliente somem da tabela
-    const pc = panelCost() == null, C = (h) => pc ? h : '';
-    const table = rows.length ? `<div class="twrap"><table class="ktab rt"><thead><tr><th>Cliente</th><th>Lançado</th><th>Vence</th><th>Situação</th>${C('<th class="r">Você paga</th>')}<th class="r">Cobra</th><th class="r">Desconto</th><th class="r">Recebe</th>${C('<th class="r">Sobra</th>')}<th>Pagamento</th><th>Comentário</th><th></th></tr></thead><tbody>${rows.map(({ p, i }) => {
-      const ds = discOf(p), nt = netOf(p), mg = nt - (p.cost || 0), rf = p.ref && rowById(p.ref), ni = refsOf(p.id).length;
-      const mv = (p.moves || []).slice(-1)[0], sub = [p.months > 1 ? p.months + ' meses' : '', mv ? 'veio de ' + mv.fromName + ' em ' + fmtS(mv.d) : '', rf ? 'indicado por ' + rf.p.name : '', ni ? 'indicou ' + ni : ''].filter(Boolean).join(' · ');
-      return `<tr><td class="nm"><b style="font-weight:500">${esc(p.name)}</b>${sub ? `<small class="muted" style="display:block">${esc(sub)}</small>` : ''}</td><td data-l="Lançado">${fmtS(p.start)}</td><td data-l="Vence">${fmtS(p.exp)}</td><td data-l="Situação"><span class="bdg ${i.cls}">${esc(i.lab)}</span></td>
-        ${C(`<td class="r" data-l="Você paga">${brl(p.cost)}</td>`)}<td class="r" data-l="Cobra">${p.free ? '<span class="muted">R$ 0,00</span>' : brl(p.price)}</td><td class="r" data-l="Desconto" title="${ni ? 'inclui ' + brl(refDiscOf(p)) + ' por indicação' : ''}">${ds ? '−' + brl(ds) : '—'}</td><td class="r" data-l="Recebe"><b>${brl(nt)}</b></td>${C(`<td class="r ${mg < 0 ? 'neg' : ''}" data-l="Sobra">${brl(mg)}</td>`)}
-        <td data-l="Pagamento">${p.free ? '<span class="bdg n" title="Você não cobra deste cliente">Grátis</span>' : `<button class="bdg ${p.paid ? 'g' : 'y'}" data-sa="ppay" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Clique para trocar">${p.paid ? 'Recebido' : 'A receber'}</button>`}</td>
-        <td class="cmt" data-l="Comentário" title="${esc(p.note || '')}">${p.note ? esc(p.note) : '<span class="muted">—</span>'}</td>
-        <td class="r ac" style="white-space:nowrap">${sv.url ? `<a class="ia pnl" href="${esc(sv.url)}" target="_blank" rel="noopener" title="Abrir painel ${esc(sv.name)}">${SVG_EXT}<span>Painel</span></a>` : ''}<button class="ia ${p.wa ? 'wai' : ''}" data-sa="pwa" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="${p.wa ? 'WhatsApp ' + esc(p.wa) : 'WhatsApp (sem número)'}">${SVG_WA}</button><button class="ia ${p.info ? 'inf' : ''}" data-sa="pinfo" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="${p.info ? 'Informações de acesso' : 'Colar informações de acesso'}">${SVG_INFO}</button><button class="ia" data-sa="pren" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Renovar (+${p.months || 1} mês)">${svgI('renew')}</button><button class="ia" data-sa="pmove" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Mudar de servidor">${SVG_MV}</button><button class="ia" data-sa="pedit" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Editar">${SVG_ED}</button><button class="ia" data-sa="pdel" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Apagar">${SVG_DEL}</button></td></tr>`;
-    }).join('')}</tbody><tfoot><tr><td colspan="4" class="nm"><b>Total · ${all.length} cliente${all.length == 1 ? '' : 's'}</b>${ex ? ` <span class="bdg r">${ex} vencido${ex > 1 ? 's' : ''}</span>` : ''}</td>${C(`<td class="r" data-l="Você paga"><b>${brl(sp)}</b></td>`)}<td class="r" data-l="Cobra"><b>${brl(sc)}</b></td><td class="r" data-l="Desconto"><b>${sd ? '−' + brl(sd) : '—'}</b></td><td class="r" data-l="Recebe"><b>${brl(sn)}</b></td>${C(`<td class="r ${sn - sp < 0 ? 'neg' : ''}" data-l="Sobra"><b>${brl(sn - sp)}</b></td>`)}<td colspan="3" data-l="A receber">${sr ? `<span class="muted">a receber</span> <b>${brl(sr)}</b>` : ''}</td></tr></tfoot></table></div>`
-      : '<p class="muted" style="padding:10px 0">Nenhum cliente neste servidor. Use <b>+ Cliente</b>.</p>';
-    const resumo = cl ? `<span class="svs">${all.length ? `Recebe <b>${brl(sn)}</b>${sr ? ` · a receber <b class="yl">${brl(sr)}</b>` : ''}${ex ? ` · <b class="rd">${ex} vencido${ex > 1 ? 's' : ''}</b>` : ''}` : ''}</span>` : '';
-    return `<div class="sv ${cl ? 'svcol' : ''}"><div class="svh"><button class="svt" data-sa="tog" data-s="${esc(sv.id)}" aria-expanded="${!cl}" title="${cl ? 'Expandir' : 'Recolher'}">${SVG_CHV}</button><h3 data-sa="tog" data-s="${esc(sv.id)}">${esc(sv.name)}</h3><span class="bdg n">${all.length} cliente${all.length == 1 ? '' : 's'}</span>${resumo}<span class="sp"></span>
-        ${sv.url ? `<a class="bt sm" href="${esc(sv.url)}" target="_blank" rel="noopener">Abrir painel</a>` : ''}<button class="bt sm pk" data-sa="padd" data-s="${esc(sv.id)}">+ Cliente</button><button class="bt sm" data-sa="edit" data-s="${esc(sv.id)}">${SVG_ED}Editar</button><button class="bt sm rd" data-sa="del" data-s="${esc(sv.id)}" title="Apagar servidor">${SVG_DEL}</button></div>
+    const cl = COL.has(sv.id) && !q && !pq && SF == 'all';
+    const table = rows.length ? `<table class="ktab ct"><thead><tr><th>Cliente</th><th>Vence</th><th>Situação</th><th class="r">Valor</th><th>Pagamento</th><th></th></tr></thead><tbody>${rows.map(({ p, i }) => {
+      const ds = discOf(p), nt = netOf(p), rf = p.ref && rowById(p.ref), ni = refsOf(p.id).length, mv = (p.moves || []).slice(-1)[0];
+      const sub = [p.start ? 'desde ' + fmtDM(p.start) : '', (p.months || 1) + (p.months > 1 ? ' meses' : ' mês'), mv ? 'veio de ' + mv.fromName : '', rf ? 'indicado por ' + rf.p.name : '', ni ? 'indicou ' + ni : ''].filter(Boolean).join(' · ');
+      const payT = p.free ? 'grátis' : p.paid ? 'pago' + (p.paidAt ? ' ' + fmtDM(p.paidAt) : '') : 'a receber';
+      return `<tr class="cr ${SOPEN == p.id ? 'op' : ''}" data-row="${esc(p.id)}"><td class="nm"><b>${esc(p.name)}</b><small class="muted dk">${esc(sub)}</small>${p.note ? `<small class="nt" title="${esc(p.note)}">${esc(p.note)}</small>` : ''}<small class="muted xm">vence ${p.exp ? fmtDM(p.exp) : '—'} · ${p.free ? 'grátis' : brl(nt) + ' · ' + payT}</small></td>
+        <td class="dk">${fmtS(p.exp)}</td><td class="sit"><span class="bdg ${i.cls}">${esc(i.lab)}</span><span class="chev">${SVG_CHV}</span></td>
+        <td class="r dk val">${p.free ? '<span class="muted">Grátis</span>' : `<b>${brl(nt)}</b>${ds ? `<small class="muted">−${brl(ds)} desconto</small>` : ''}`}</td>
+        <td class="dk">${p.free ? '<span class="pst n">Grátis</span>' : `<button class="pst ${p.paid ? 'g' : 'y'}" data-sa="ppay" ${A(sv, p)} title="Clique para trocar">${p.paid ? 'Pago' + (p.paidAt ? ' ' + fmtDM(p.paidAt) : '') : 'A receber'}</button>`}</td>
+        <td class="ac"><button class="bt sm ${p.wa ? 'wa' : ''}" data-sa="pwa" ${A(sv, p)} title="${p.wa ? 'WhatsApp ' + esc(p.wa) : 'WhatsApp (sem número)'}">${SVG_WA}WhatsApp</button><button class="bt sm" data-sa="pren" ${A(sv, p)} title="Renovar (+${p.months || 1} mês)">${svgI('renew')}Renovar</button>${sv.url ? `<a class="bt sm xm" href="${esc(sv.url)}" target="_blank" rel="noopener">${SVG_EXT}Painel</a>` : ''}<button class="bt sm xm" data-sa="pinfo" ${A(sv, p)}>${SVG_INFO}Acesso</button><button class="bt sm xm" data-sa="pedit" ${A(sv, p)}>${SVG_ED}Editar</button><button class="bt sm ic" data-sa="pmenu" ${A(sv, p)} title="Mais opções" aria-label="Mais opções">${SVG_DOTS}<span class="xm">Mais</span></button></td></tr>`;
+    }).join('')}</tbody><tfoot><tr><td colspan="3"><b>Total · ${all.length} cliente${all.length == 1 ? '' : 's'}</b></td><td class="r"><b>${brl(sn)}</b></td><td colspan="2">${sr ? `<span class="muted">a receber</span> <b class="yl">${brl(sr)}</b>` : ''}</td></tr></tfoot></table>`
+      : '<p class="muted" style="padding:12px 14px">Nenhum cliente neste servidor. Use <b>+ Cliente</b>.</p>';
+    const resumo = all.length ? `<span class="svs">recebe <b>${brl(sn)}</b>${sr ? ` · a receber <b class="yl">${brl(sr)}</b>` : ' · tudo pago'}${ex ? ` · <b class="rd">${ex} vencido${ex > 1 ? 's' : ''}</b>` : ''}</span>` : '';
+    return `<div class="sv ${cl ? 'svcol' : ''}"><div class="svh"><button class="svt" data-sa="tog" data-s="${esc(sv.id)}" aria-expanded="${!cl}" title="${cl ? 'Expandir' : 'Recolher'}">${SVG_CHV}</button><h3 data-sa="tog" data-s="${esc(sv.id)}">${esc(sv.name)}</h3><span class="cnt">${all.length}</span>${resumo}<span class="sp"></span>
+        ${sv.url ? `<a class="bt sm dk" href="${esc(sv.url)}" target="_blank" rel="noopener">Abrir painel</a>` : ''}<button class="bt sm" data-sa="padd" data-s="${esc(sv.id)}">+ Cliente</button><button class="bt sm ic" data-sa="smenu" data-s="${esc(sv.id)}" title="Opções do servidor" aria-label="Opções do servidor">${SVG_DOTS}</button></div>
       ${sv.note ? `<div class="svc">${esc(sv.note)}</div>` : ''}
       <div class="svb">${table}</div></div>`;
   }).join('');
-  $('#sStats').innerHTML = `<div class="stats">${[['', nCli, 'clientes em ' + SV.length + (SV.length == 1 ? ' servidor' : ' servidores')], ['gr', brl(tCob), 'total a cobrar (já com descontos)'], ['', brl(tDes), 'descontos'], ['pc', brl(panelCost() ?? tPag), panelCost() != null ? 'pago nos painéis por mês (digitado)' : 'pago nos painéis (clique para digitar)'], [tCob - (panelCost() ?? tPag) < 0 ? 'rd' : 'pk', brl(tCob - (panelCost() ?? tPag)), 'sobra'], [tRec ? 'yl' : '', brl(tRec), 'a receber'], [nExp ? 'rd' : '', nExp, 'vencidos'], [nSoon ? 'yl' : '', nSoon, 'vencem em ' + ALERT_DAYS + ' dias']].map(x => x[0] == 'pc' ? `<button class="st stb" data-sa="pcost" title="Digitar o valor pago nos painéis"><b>${x[1]}</b><small>${x[2]} ${SVG_ED}</small></button>` : `<div class="st ${x[0]}"><b>${x[1]}</b><small>${x[2]}</small></div>`).join('')}</div>
-    <div class="bar"><input class="in" id="sQ" placeholder="Buscar cliente ou comentário…" value="${esc(SQ)}">${[['all', 'Todos'], ['exp', 'Vencidos'], ['soon', 'Vencendo'], ['ok', 'Em dia'], ['none', 'Sem data'], ['rcv', 'A receber'], ['free', 'Grátis']].map(([k, l]) => `<button class="ch ${SF == k ? 'on' : ''}" data-sf="${k}">${l}</button>`).join('')}<button class="bt" id="sCol" title="Expandir ou recolher todos os servidores">${SV.every(x => COL.has(x.id)) ? 'Expandir tudo' : 'Recolher tudo'}</button><button class="bt" id="sCsv">Exportar CSV</button><button class="bt" id="sBk" title="Baixa um arquivo com os servidores e clientes (backup ou para abrir no outro site)">Salvar cópia</button></div>`;
-  $('#sBody').innerHTML = cards || `<div class="empty card">${pq && !SVv.length ? 'Nenhum painel com “' + esc(PQ) + '”.' : q || SF != 'all' ? 'Nenhum cliente encontrado.' : 'Nenhum servidor. Cadastre em <b>Novo servidor</b>.'}</div>`;
+  const K = (c, v, l) => `<div class="sk ${c}"><i></i><div><b>${v}</b><small>${l}</small></div></div>`;
+  $('#sStats').innerHTML = `<div class="sks">${K(cnt.exp ? 'rd' : '', cnt.exp, 'vencido' + (cnt.exp == 1 ? '' : 's'))}${K(cnt.soon ? 'yl' : '', cnt.soon, 'vence' + (cnt.soon == 1 ? '' : 'm') + ' em ' + ALERT_DAYS + ' dias')}${K(tRec ? 'yl' : '', brl(tRec), 'a receber · ' + cnt.rcv + ' cliente' + (cnt.rcv == 1 ? '' : 's'))}${K('gr', cnt.ok, 'em dia · de ' + cnt.all + ' clientes')}</div>
+    <div class="bar sbar"><input class="in" id="sQ" placeholder="Buscar cliente ou comentário…" value="${esc(SQ)}"><div class="chips">${[['all', 'Todos'], ['exp', 'Vencidos'], ['soon', 'Vencendo'], ['rcv', 'A receber'], ['ok', 'Em dia'], ['free', 'Grátis'], ['none', 'Sem data']].filter(([k]) => k == 'all' || k == SF || cnt[k]).map(([k, l]) => `<button class="ch ${SF == k ? 'on' : ''}" data-sf="${k}">${l} <i>${cnt[k]}</i></button>`).join('')}</div><span class="sp"></span><button class="bt" id="sMore">Mais ${SVG_CHV}</button></div>`;
+  $('#sBody').innerHTML = cards || `<div class="empty card">${pq && !SVv.length ? 'Nenhum painel ou cliente com “' + esc(PQ) + '”.' : q || SF != 'all' ? 'Nenhum cliente encontrado.' : 'Nenhum servidor. Cadastre em <b>Novo servidor</b>.'}</div>`;
   const qi = $('#sQ'); qi.oninput = () => { SQ = qi.value; const pos = qi.selectionStart; renderSrv(); const n = $('#sQ'); n.focus(); n.setSelectionRange(pos, pos) };
   $$('[data-sf]').forEach(b => b.onclick = () => { SF = b.dataset.sf; renderSrv() });
-  $('#sCol').onclick = () => { colSet(SV.every(x => COL.has(x.id)) ? new Set() : new Set(SV.map(x => x.id))); renderSrv() };
-  $('#sCsv').onclick = srvCsv; $('#sBk').onclick = backupSave;
+  $('#sMore').onclick = e => { e.stopPropagation(); const allc = SV.every(x => COL.has(x.id)); srvMenu($('#sMore'), [{ l: allc ? 'Expandir todos os servidores' : 'Recolher todos os servidores', attrs: 'data-mx="col"' }, { l: 'Exportar planilha (CSV)', attrs: 'data-mx="csv"' }, { l: 'Salvar cópia (backup)', attrs: 'data-mx="bk"' }, '-', { l: 'Valor pago nos painéis', attrs: 'data-sa="pcost"' }]) };
 }
 function srvCsv() {
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', num = v => v == null ? '' : String(v).replace('.', ',');
@@ -822,7 +836,17 @@ $('#t-srv').onclick = async e => {
   const w = e.target.closest('[data-wa]');
   if (w) { const [sid, pid] = w.dataset.wa.split('|'), t = todayISO(); // deixa o link abrir o WhatsApp e marca como avisado
     const r = rowById(pid); if (r && r.p.warned != t) setTimeout(() => saveRec(rc => { const sv = rc.servers.find(x => x.id == sid), p = sv && (sv.plans || []).find(x => x.id == pid); if (p) p.warned = t }, 'Marcado como avisado hoje.'), 300); return }
-  const b = e.target.closest('[data-sa]'); if (!b) return;
+  const mx = e.target.closest('[data-mx]');
+  if (mx) { $$('#t-srv .pmenu').forEach(x => x.remove()); const k = mx.dataset.mx, SV = srvList(), COL = colGet();
+    if (k == 'col') { colSet(SV.every(x => COL.has(x.id)) ? new Set() : new Set(SV.map(x => x.id))); return renderSrv() }
+    return k == 'csv' ? srvCsv() : backupSave() }
+  const b = e.target.closest('[data-sa]');
+  if (!b) { const tr = e.target.closest('tr.cr'); if (tr && !e.target.closest('a') && matchMedia('(max-width:820px)').matches) { const id = tr.dataset.row; SOPEN = SOPEN == id ? null : id; $$('#t-srv tr.cr.op').forEach(x => x != tr && x.classList.remove('op')); tr.classList.toggle('op', SOPEN == id) } return }
+  if (b.closest('.pmenu')) $$('#t-srv .pmenu').forEach(x => x.remove());
+  if (b.dataset.sa == 'pmenu' || b.dataset.sa == 'smenu') { e.stopPropagation(); const sv = srvList().find(x => x.id == b.dataset.s); if (!sv) return;
+    if (b.dataset.sa == 'smenu') return srvMenu(b, [{ l: 'Editar servidor', attrs: `data-sa="edit" data-s="${esc(sv.id)}"` }, ...(sv.url ? [{ l: 'Abrir painel', href: sv.url }] : []), '-', { l: 'Apagar servidor', cls: 'd', attrs: `data-sa="del" data-s="${esc(sv.id)}"` }]);
+    const at = `data-s="${esc(sv.id)}" data-p="${esc(b.dataset.p)}"`;
+    return srvMenu(b, [{ l: 'Informações de acesso', attrs: 'data-sa="pinfo" ' + at }, { l: 'Trocar de servidor', attrs: 'data-sa="pmove" ' + at }, { l: 'Editar cliente', attrs: 'data-sa="pedit" ' + at }, ...(sv.url ? [{ l: 'Abrir painel', href: sv.url }] : []), '-', { l: 'Apagar cliente', cls: 'd', attrs: 'data-sa="pdel" ' + at }]) }
   if (b.dataset.sa == 'tog') { const st = colGet(), id = b.dataset.s; st.has(id) ? st.delete(id) : st.add(id); colSet(st); return renderSrv() }
   if (b.dataset.sa == 'wacfg') { const o = await waBox(); if (!o) return; return saveRec(r => { r.cfg.waMsg = o.m == WA_DEF ? '' : o.m; r.cfg.waDays = o.d }, 'Mensagem salva.') }
   if (b.dataset.sa == 'pcost') {
