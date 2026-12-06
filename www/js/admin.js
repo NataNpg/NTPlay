@@ -590,14 +590,20 @@ function waText(p, sv) {
 const waLink = (p, sv) => 'https://wa.me/' + waNum(p.wa) + '?text=' + encodeURIComponent(waText(p, sv));
 // quem avisar: vence em até waDays() dias ou venceu há até 15 dias
 const waDue = () => allRows().filter(({ p }) => p.exp && !p.free && (() => { const d = Math.floor(rowInfo(p).d); return d <= waDays() && d > -15 })()).sort((a, b) => rowInfo(a.p).d - rowInfo(b.p).d);
+function bkNote() {
+  const b = +(LS.ntSrvBackup || 0), sn = +(LS.ntBkSnooze || 0), n = allRows().length;
+  if (!n || Date.now() - b < 7 * DAY || Date.now() < sn) return '';
+  const d = b ? Math.floor((Date.now() - b) / DAY) : null;
+  return `<div class="card bkn"><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg><div class="n"><b>${d == null ? 'Você ainda não salvou nenhuma cópia' : 'Faz ' + d + ' dias da última cópia'}</b><small>Salve uma cópia por semana. Se algo der errado, você recupera tudo com "Abrir cópia".</small></div><button class="bt sm pk" data-mx="bk">Salvar cópia agora</button><button class="bt sm" data-mx="bksn">Lembrar em 3 dias</button></div>`;
+}
 function renderWa() {
-  const due = waDue(), t = todayISO(), pend = due.filter(x => x.p.warned != t);
+  const due = waDue(), t = todayISO(), pend = due.filter(x => x.p.warned != t), done = due.filter(x => x.p.warned == t);
   const nb = $('.nav[data-tab="srv"]'); let bd = nb && nb.querySelector('.bdg'); if (nb && !bd) { bd = document.createElement('span'); nb.appendChild(bd) }
   if (bd) { bd.className = 'bdg y'; bd.textContent = pend.length || '' }
   return `<div class="card wa ${due.length ? '' : 'ok'}"><div class="gah"><svg class="i" viewBox="0 0 24 24" style="color:var(--gr)"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 9.5c.5 2 2 3.6 4.5 4.5"/></svg>
-    <h3>Avisos de vencimento</h3><span class="muted">${due.length ? `${pend.length} para avisar hoje · vence em até ${waDays()} dias ou já venceu` : 'Ninguém vencendo nos próximos ' + waDays() + ' dias.'}</span><span class="sp"></span><button class="bt sm" data-sa="wacfg">${SVG_ED}Mensagem</button></div>
-    ${due.length ? `<div class="gai">${due.map(({ sv, p }) => { const i = rowInfo(p), done = p.warned == t;
-      return `<div class="gm ${done ? '' : i.cls}"><div class="n"><b>${esc(p.name)}</b><small>${esc(sv.name)} · ${esc(i.lab)} · ${brl(netOf(p))}${p.warned ? ' · avisado ' + (done ? 'hoje' : fmtISO(p.warned)) : ''}</small></div>
+    <h3>Avisos de vencimento</h3><span class="muted">${due.length ? (pend.length ? `<b style="color:var(--tx)">${pend.length} para avisar hoje</b>` : '<b style="color:var(--gr)">Todos avisados hoje ✓</b>') + (done.length && pend.length ? ` · ${done.length} já avisado${done.length > 1 ? 's' : ''}` : '') + ` · vence em até ${waDays()} dias ou já venceu` : 'Ninguém vencendo nos próximos ' + waDays() + ' dias.'}</span><span class="sp"></span><button class="bt sm" data-sa="wacfg">${SVG_ED}Mensagem</button></div>
+    ${due.length ? `<div class="gai">${[...pend, ...done].map(({ sv, p }) => { const i = rowInfo(p), done = p.warned == t;
+      return `<div class="gm ${done ? 'dn' : i.cls}"><div class="n"><b>${done ? '<span style="color:var(--gr)">✓</span> ' : ''}${esc(p.name)}</b><small>${esc(sv.name)} · ${esc(i.lab)} · ${brl(netOf(p))}${p.warned ? ' · avisado ' + (done ? 'hoje' : fmtISO(p.warned)) : ''}</small></div>
         ${p.wa ? `<a class="bt sm ${done ? '' : 'wab'}" href="${esc(waLink(p, sv))}" target="_blank" rel="noopener" data-wa="${esc(sv.id)}|${esc(p.id)}">${done ? 'Enviar de novo' : 'Enviar WhatsApp'}</a>` : `<button class="bt sm" data-sa="pedit" data-s="${esc(sv.id)}" data-p="${esc(p.id)}">+ WhatsApp</button>`}</div>` }).join('')}</div>` : ''}</div>`;
 }
 const withSrvList = next => { let l; withSrv(next, x => l = x); return l };
@@ -724,7 +730,7 @@ function renderSrv() {
   if (!GLOADED) return;
   const COL = colGet();
   const SV = srvList(), q = nrm(SQ);
-  $('#sWa').innerHTML = renderWa();
+  $('#sWa').innerHTML = bkNote() + renderWa();
   const cnt = { all: 0, exp: 0, soon: 0, ok: 0, none: 0, rcv: 0, free: 0 }; let tRec = 0;
   SV.forEach(sv => (sv.plans || []).forEach(p => { const i = rowInfo(p); cnt.all++; cnt[i.k]++; if (p.free) cnt.free++; else if (!p.paid) { cnt.rcv++; tRec += netOf(p) } }));
   const pq = nrm(PQ), pMatch = sv => nrm(sv.name + ' ' + (sv.url || '')).includes(pq), cMatch = p => nrm(p.name + ' ' + (p.note || '')).includes(pq);
@@ -742,7 +748,7 @@ function renderSrv() {
     const cl = COL.has(sv.id) && !q && !pq && SF == 'all';
     const table = rows.length ? `<table class="ktab ct"><thead><tr><th>Cliente</th><th>Vence</th><th>Situação</th><th class="r">Valor</th><th>Pagamento</th><th></th></tr></thead><tbody>${rows.map(({ p, i }) => {
       const ds = discOf(p), nt = netOf(p), rf = p.ref && rowById(p.ref), ni = refsOf(p.id).length, mv = (p.moves || []).slice(-1)[0];
-      const sub = [p.start ? 'desde ' + fmtDM(p.start) : '', (p.months || 1) + (p.months > 1 ? ' meses' : ' mês'), mv ? 'veio de ' + mv.fromName : '', rf ? 'indicado por ' + rf.p.name : '', ni ? 'indicou ' + ni : ''].filter(Boolean).join(' · ');
+      const sub = [p.late >= 2 ? '⚠ costuma atrasar (' + p.late + 'x)' : '', p.start ? 'desde ' + fmtDM(p.start) : '', (p.months || 1) + (p.months > 1 ? ' meses' : ' mês'), mv ? 'veio de ' + mv.fromName : '', rf ? 'indicado por ' + rf.p.name : '', ni ? 'indicou ' + ni : ''].filter(Boolean).join(' · ');
       const payT = p.free ? 'grátis' : p.paid ? 'pago' + (p.paidAt ? ' ' + fmtDM(p.paidAt) : '') : 'a receber';
       return `<tr class="cr ${SOPEN == p.id ? 'op' : ''}" data-row="${esc(p.id)}"><td class="nm"><b>${esc(p.name)}</b><small class="muted dk">${esc(sub)}</small>${p.note ? `<small class="nt" title="${esc(p.note)}">${esc(p.note)}</small>` : ''}<small class="muted xm">vence ${p.exp ? fmtDM(p.exp) : '—'} · ${p.free ? 'grátis' : brl(nt) + ' · ' + payT}</small></td>
         <td class="dk">${fmtS(p.exp)}</td><td class="sit"><span class="bdg ${i.cls}">${esc(i.lab)}</span><span class="chev">${SVG_CHV}</span></td>
@@ -840,7 +846,8 @@ $('#t-srv').onclick = async e => {
   const mx = e.target.closest('[data-mx]');
   if (mx) { $$('#t-srv .pmenu').forEach(x => x.remove()); const k = mx.dataset.mx, SV = srvList(), COL = colGet();
     if (k == 'col') { colSet(SV.every(x => COL.has(x.id)) ? new Set() : new Set(SV.map(x => x.id))); return renderSrv() }
-    return k == 'csv' ? srvCsv() : backupSave() }
+    if (k == 'bksn') { try { LS.ntBkSnooze = String(Date.now() + 3 * DAY) } catch (e) { } return renderSrv() }
+    return k == 'csv' ? srvCsv() : (backupSave(), setTimeout(renderSrv, 300)) }
   const b = e.target.closest('[data-sa]');
   if (!b) { const tr = e.target.closest('tr.cr'); if (tr && !e.target.closest('a') && matchMedia('(max-width:820px)').matches) { const id = tr.dataset.row; SOPEN = SOPEN == id ? null : id; $$('#t-srv tr.cr.op').forEach(x => x != tr && x.classList.remove('op')); tr.classList.toggle('op', SOPEN == id) } return }
   if (b.closest('.pmenu')) $$('#t-srv .pmenu').forEach(x => x.remove());
@@ -870,6 +877,7 @@ $('#t-srv').onclick = async e => {
   if (act == 'pren') {
     const base = p.exp && p.exp > todayISO() ? p.exp : todayISO(), nx = addMonths(base, p.months || 1);
     const ch = p.free ? (await confirmBox('Renovar ' + p.name, `Cliente grátis. Vencimento passa de ${fmtISO(p.exp)} para ${fmtISO(nx)}.`, 'Renovar') ? 'free' : null) : await renewBox(p, nx); if (!ch) return;
+    if (ch == 'pago' && p.exp && p.exp < todayISO()) p.late = (p.late || 0) + 1; // pagou depois de vencer
     p.exp = nx; p.renewed = todayISO(); delete p.warned;
     // cada renovação paga é um pagamento novo (mesmo que o cliente estivesse como Recebido do mês anterior)
     if (ch == 'pago') { p.paid = true; p.paidAt = todayISO(); payAdd(next, sv, p) }
@@ -990,7 +998,7 @@ function renderFin() {
   const rowBtn = (x, label) => `${x.p.wa ? `<a class="ia wai" href="${esc(waLink(x.p, x.sv))}" target="_blank" rel="noopener" title="Cobrar no WhatsApp">${SVG_WA}</a>` : ''}<button class="bt sm" data-fr="${esc(x.sv.id)}|${esc(x.p.id)}">${label}</button>`;
   $('#fBody').innerHTML = `
   <div class="fnav"><button class="bt sm" data-fm="-1" aria-label="Mês anterior">‹</button><b>${esc(MES_L[+FM.slice(5, 7) - 1])} de ${FM.slice(0, 4)}</b><button class="bt sm" data-fm="1" ${FM >= cur ? 'disabled' : ''} aria-label="Próximo mês">›</button>${isCur ? '' : '<button class="bt sm" data-fm="0">Mês atual</button>'}
-    <span class="sp"></span><button class="bt" data-fa="rec"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Lançar recebimento</button><button class="bt pk" data-fa="desp"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>Lançar despesa</button></div>
+    <span class="sp"></span><button class="bt" data-fa="pdf" title="Gera um resumo do mês para salvar em PDF ou imprimir"><svg class="i" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M8 14h8v7H8z"/></svg>Relatório</button><button class="bt" data-fa="rec"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Lançar recebimento</button><button class="bt pk" data-fa="desp"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>Lançar despesa</button></div>
   <div class="fkpis">
     ${kpi('gr', brl(inV), 'Entrou', delta(inV, inP))}
     ${kpi('rd', brl(out.total), 'Saiu', delta(out.total, outP, 1))}
@@ -1050,6 +1058,7 @@ $('#t-fin').onclick = async e => {
     return saveRec(r => { r.cfg.panelMonth = r.cfg.panelMonth || {}; if (n == null) delete r.cfg.panelMonth[FM]; else r.cfg.panelMonth[FM] = n }, n == null ? 'Voltou ao valor padrão.' : n == 0 ? 'Marcado: sem pagamento de painel em ' + mLab(FM) + '.' : 'Valor de ' + mLab(FM) + ' salvo.');
   }
   const a = e.target.closest('[data-fa]');
+  if (a && a.dataset.fa == 'pdf') { document.title = 'NTPlay - Financeiro ' + mLab(FM).replace('/', '-'); document.body.classList.add('prfin'); setTimeout(() => { print(); document.body.classList.remove('prfin'); document.title = 'NTPlay' }, 50); return }
   if (a && a.dataset.fa == 'desp') { const o = await despBox(); if (!o) return; FM = o.date.slice(0, 7); return saveRec(r => r.expenses.push(o), 'Despesa lançada.') }
   if (a && a.dataset.fa == 'rec') { const o = await rcbAddBox(); if (!o) return; FM = o.d.slice(0, 7); return saveRec(r => r.payments.push(o), 'Recebimento lançado.') }
   const dl = e.target.closest('[data-fd]'); if (dl) { if (!await confirmBox('Apagar despesa', 'Esta despesa será apagada.', 'Apagar', 1)) return; return saveRec(r => r.expenses = r.expenses.filter(x => x.id != dl.dataset.fd), 'Despesa apagada.') }
