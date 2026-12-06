@@ -29,7 +29,7 @@ jobs:
           cp www/contas.html www/admin.html www/enviar.html _site/
           # servidores.html: só as abas Servidores, Indicações, Financeiro e Comentários, sem login e sem ligação
           # com o painel (os dados ficam no navegador de quem usa; tem Salvar cópia / Abrir cópia)
-          sed -e 's|<body>|<body data-only="srv,ind,fin,com" data-local="1">|' -e 's|<title>NTPlay Painel</title>|<title>NTPlay Servidores</title>|' www/admin.html > _site/servidores.html
+          sed -e 's|<body>|<body data-only="srv,ind,fin,rcb,com" data-local="1">|' -e 's|<title>NTPlay Painel</title>|<title>NTPlay Servidores</title>|' www/admin.html > _site/servidores.html
           grep -q 'data-only=' _site/servidores.html
           # versão no endereço do script: cada publicação obriga o navegador (principalmente o do celular) a baixar o admin.js novo
           V=$(echo "$GITHUB_SHA" | cut -c1-8)

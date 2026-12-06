@@ -263,9 +263,9 @@ function askBox(title, text, fields, okLabel) {
 }
 
 /* ================= navegação ================= */
-// servidores.html é o mesmo painel com <body data-only="srv,ind,fin,com">: só essas abas, mesmos dados.
+// servidores.html é o mesmo painel com <body data-only="srv,ind,fin,rcb,com">: só essas abas, mesmos dados.
 const ONLY = (document.body.dataset.only || '').split(',').filter(Boolean);
-const TABS = ['geral', 'contas', 'clientes', 'sigma', 'srv', 'ind', 'fin', 'com', 'listas', 'uso'].filter(t => !ONLY.length || ONLY.includes(t));
+const TABS = ['geral', 'contas', 'clientes', 'sigma', 'srv', 'ind', 'fin', 'rcb', 'com', 'listas', 'uso'].filter(t => !ONLY.length || ONLY.includes(t));
 if (ONLY.length) {
   $$('.nav[data-tab]').forEach(b => { if (!TABS.includes(b.dataset.tab)) b.classList.add('hide') }); // escondidos, não apagados: o código ainda atualiza os números deles
   $$('main > section').forEach(s => { if (!TABS.includes(s.id.slice(2))) { s.classList.add('hide'); s.dataset.off = 1 } });
@@ -277,7 +277,7 @@ function go(tab) {
   TABS.forEach(t => $('#t-' + t).classList.toggle('hide', t != tab));
   if (tab == 'uso') usoStart();
   if (tab == 'sigma') sigmaStart();
-  if (['srv', 'ind', 'fin', 'com'].includes(tab)) srvStart();
+  if (['srv', 'ind', 'fin', 'rcb', 'com'].includes(tab)) srvStart();
   if (tab == 'clientes') setTimeout(drawTimeline, 0);
   try { history.replaceState(null, '', '#' + tab) } catch (e) { }
   window.scrollTo(0, 0);
@@ -349,7 +349,7 @@ function memberInfo(m) {
 }
 const inAlert = i => !i.none && i.d <= ALERT_DAYS && i.d > -ALERT_PAST;
 
-function renderGrp() { renderGroups(); renderSrv(); renderInd(); renderFin(); renderCom(); renderHero() }
+function renderGrp() { renderGroups(); renderSrv(); renderInd(); renderFin(); renderCom(); renderRcb(); renderHero(); setTimeout(payCheck, 0) }
 /* banner do topo (só no servidores.html): saudação, data, resumo do dia e atalhos */
 function renderHero() {
   const el = $('#hero'); if (!el || !ONLY.length || !GLOADED) return;
@@ -528,7 +528,7 @@ function srvMembers(sid) { const out = []; realGroups(GROUPS).forEach(g => (g.me
 /* registro completo: servers + expenses (despesas) + notes (comentários) + cfg.refDisc (desconto por indicação).
    Linha de cliente também guarda disc (desconto fixo R$), ref (id da linha de quem indicou) e paid (recebido no ciclo atual). */
 const REC = () => GROUPS.find(g => g.id == SRV_ID) || {};
-function withRec(next, fn) { let r = next.find(g => g.id == SRV_ID); if (!r) { r = { id: SRV_ID, kind: 'srv', servers: clone(DEFAULT_SRV) }; next.push(r) } r.servers = r.servers || []; r.expenses = r.expenses || []; r.notes = r.notes || []; r.cfg = r.cfg || {}; fn(r); return next }
+function withRec(next, fn) { let r = next.find(g => g.id == SRV_ID); if (!r) { r = { id: SRV_ID, kind: 'srv', servers: clone(DEFAULT_SRV) }; next.push(r) } r.servers = r.servers || []; r.expenses = r.expenses || []; r.payments = r.payments || []; r.notes = r.notes || []; r.cfg = r.cfg || {}; fn(r); return next }
 // índice das linhas, refeito só quando os dados mudam (GROUPS vira outro array a cada carga/salvamento).
 // Sem ele, cada linha varria a lista inteira e o site ficava lento com milhares de clientes.
 let RC = null;
@@ -547,18 +547,23 @@ const rowOn = p => !p.exp || (new Date(p.exp + 'T23:59:59-03:00') - Date.now()) 
 // indicados de um cliente que estão com o plano em dia (cada um dá refDisc de desconto a quem indicou)
 const refsOf = id => (rowCache().refs.get(id) || []).filter(x => rowOn(x.p));
 const refDiscOf = p => refsOf(p.id).length * refDisc();
-const discOf = p => Math.min(Number(p.price) || 0, (Number(p.disc) || 0) + refDiscOf(p));
-const netOf = p => Math.max(0, (Number(p.price) || 0) - discOf(p));
+const discOf = p => p.free ? 0 : Math.min(Number(p.price) || 0, (Number(p.disc) || 0) + refDiscOf(p));
+const netOf = p => p.free ? 0 : Math.max(0, (Number(p.price) || 0) - discOf(p));
 const SVG_WA = '<svg class="i" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 9.5c.5 2 2 3.6 4.5 4.5"/></svg>';
 const SVG_MV = '<svg class="i" viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/></svg>';
 const SVG_INFO = '<svg class="i" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>';
 const INFO_MAX = 8000;
 const perMonth = (v, months) => v == null ? 0 : v / Math.max(1, Number(months) || 1);
 
+// busca de painel: filtra os servidores enquanto digita; Enter vai até o primeiro; Esc limpa
+{ const pi = $('#sPQ');
+  pi.oninput = () => { PQ = pi.value; renderSrv() };
+  pi.onkeydown = e => { if (e.key == 'Escape') { pi.value = PQ = ''; renderSrv() } if (e.key == 'Enter') { const c = $('#sBody .sv'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }) } }; }
 function srvStart() { if (!GLOADED) { $('#sBody').innerHTML = '<p class="muted"><span class="spin"></span> Carregando…</p>'; loadGroups() } else renderGrp() }
 // Cada linha da tabela de um servidor é um cliente: { id, name, months, start, exp, cost, price, note }.
 // (fica no campo "plans" por compatibilidade com o que já estava salvo)
-let SQ = '', SF = 'all';
+let SQ = '', SF = 'all', PQ = ''; // PQ: busca de painel (nome do servidor), no topo da aba
+const nrm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const todayISO = () => new Date().toLocaleDateString('en-CA', { timeZone: SP });
 function addMonths(iso, n) { const d = new Date(iso + 'T12:00:00'); d.setMonth(d.getMonth() + Number(n || 1)); return d.toISOString().slice(0, 10) }
 const fmtS = iso => iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(2, 4) : '—';
@@ -583,7 +588,7 @@ function waText(p, sv) {
 }
 const waLink = (p, sv) => 'https://wa.me/' + waNum(p.wa) + '?text=' + encodeURIComponent(waText(p, sv));
 // quem avisar: vence em até waDays() dias ou venceu há até 15 dias
-const waDue = () => allRows().filter(({ p }) => p.exp && (() => { const d = Math.floor(rowInfo(p).d); return d <= waDays() && d > -15 })()).sort((a, b) => rowInfo(a.p).d - rowInfo(b.p).d);
+const waDue = () => allRows().filter(({ p }) => p.exp && !p.free && (() => { const d = Math.floor(rowInfo(p).d); return d <= waDays() && d > -15 })()).sort((a, b) => rowInfo(a.p).d - rowInfo(b.p).d);
 function renderWa() {
   const due = waDue(), t = todayISO(), pend = due.filter(x => x.p.warned != t);
   const nb = $('.nav[data-tab="srv"]'); let bd = nb && nb.querySelector('.bdg'); if (nb && !bd) { bd = document.createElement('span'); nb.appendChild(bd) }
@@ -664,6 +669,32 @@ const colGet = () => { try { return new Set(JSON.parse(LS.ntSrvCol || '[]')) } c
 const colSet = st => { try { LS.ntSrvCol = JSON.stringify([...st]) } catch (e) { } };
 const SVG_EXT = '<svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
 const SVG_CHV = '<svg class="i" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>';
+/* ---- recebimentos: cada "Recebido" vira um registro com data (REC.payments), guardado para sempre.
+   O status de cada cliente segue o VENCIMENTO dele: quando o dia do vencimento chega e o pagamento marcado
+   é de antes dele, o cliente volta sozinho para "A receber". Nada é zerado no dia 1. ---- */
+const curMonth = () => todayISO().slice(0, 7);
+function payAdd(next, sv, p, d) { withRec(next, r => r.payments.push({ id: gid(), d: d || todayISO(), pid: p.id, name: p.name, sid: sv.id, sname: sv.name, v: netOf(p) })) }
+function payDel(next, p) { withRec(next, r => { const m = curMonth(); for (let i = r.payments.length - 1; i >= 0; i--) if (r.payments[i].pid == p.id && r.payments[i].d.slice(0, 7) == m) { r.payments.splice(i, 1); break } }) }
+const payExpired = p => p.paid && !p.free && p.exp && p.exp <= todayISO() && (p.paidAt || '') < p.exp;
+let PAY_BUSY = false;
+async function payCheck() {
+  if (PAY_BUSY || !GLOADED) return; const r = REC(); if (!r.servers) return;
+  const first = !(r.cfg || {}).payLog, due = r.servers.some(sv => (sv.plans || []).some(payExpired));
+  if (!first && !due) return;
+  PAY_BUSY = true;
+  try {
+    const next = clone(GROUPS); let n = 0;
+    withRec(next, rc => {
+      const logIt = (sv, p) => { const pd = p.paidAt || todayISO(); if (!rc.payments.some(x => x.pid == p.id && x.d.slice(0, 7) >= pd.slice(0, 7))) rc.payments.push({ id: gid(), d: pd, pid: p.id, name: p.name, sid: sv.id, sname: sv.name, v: netOf(p), auto: 1 }) };
+      rc.servers.forEach(sv => (sv.plans || []).forEach(p => {
+        if (first && p.paid) logIt(sv, p); // primeira vez: guarda no histórico quem já estava Recebido
+        if (payExpired(p)) { logIt(sv, p); p.paid = false; n++ } // venceu: volta para A receber (o valor fica nos Recebidos)
+      }));
+      rc.cfg.payLog = 1; delete rc.cfg.month;
+    });
+    await saveGroups(next, n ? `${n} cliente(s) chegaram no vencimento e voltaram para "A receber".` : '');
+  } catch (e) { } PAY_BUSY = false;
+}
 function renderSrv() {
   if (!GLOADED) return;
   const COL = colGet();
@@ -671,21 +702,24 @@ function renderSrv() {
   $('#sWa').innerHTML = renderWa();
   let nCli = 0, tCob = 0, tPag = 0, nExp = 0, nSoon = 0, tDes = 0, tRec = 0;
   SV.forEach(sv => (sv.plans || []).forEach(p => { const i = rowInfo(p); nCli++; tCob += netOf(p); tDes += discOf(p); tPag += p.cost || 0; if (!p.paid) tRec += netOf(p); if (i.k == 'exp') nExp++; if (i.k == 'soon') nSoon++ }));
-  const cards = SV.map(sv => {
+  const pq = nrm(PQ), SVv = pq ? SV.filter(sv => nrm(sv.name + ' ' + (sv.url || '')).includes(pq)) : SV;
+  $('#sPQn').textContent = pq ? SVv.length + ' de ' + SV.length : '';
+  $('#t-srv').classList.toggle('psearch', !!pq); // buscando painel: esconde avisos e números para o resultado ficar logo abaixo
+  const cards = SVv.map(sv => {
     const all = (sv.plans || []).map(p => ({ p, i: rowInfo(p) }));
-    const rows = all.filter(({ p, i }) => (SF == 'all' || i.k == SF || (SF == 'rcv' && !p.paid)) && (!q || (p.name + ' ' + (p.note || '')).toLowerCase().includes(q))).sort((a, b) => a.i.d - b.i.d);
+    const rows = all.filter(({ p, i }) => (SF == 'all' || i.k == SF || (SF == 'rcv' && !p.paid && !p.free) || (SF == 'free' && p.free)) && (!q || (p.name + ' ' + (p.note || '')).toLowerCase().includes(q))).sort((a, b) => a.i.d - b.i.d);
     if ((q || SF != 'all') && !rows.length) return '';
-    const sum = f => all.reduce((n, x) => n + (f(x.p) || 0), 0), sc = sum(p => p.price), sp = sum(p => p.cost), sd = sum(discOf), sn = sum(netOf), sr = sum(p => p.paid ? 0 : netOf(p));
+    const sum = f => all.reduce((n, x) => n + (f(x.p) || 0), 0), sc = sum(p => p.free ? 0 : p.price), sp = sum(p => p.cost), sd = sum(discOf), sn = sum(netOf), sr = sum(p => p.paid ? 0 : netOf(p));
     const ex = all.filter(x => x.i.k == 'exp').length;
-    const cl = COL.has(sv.id) && !q && SF == 'all'; // busca ou filtro abrem tudo
+    const cl = COL.has(sv.id) && !q && !pq && SF == 'all'; // busca ou filtro abrem tudo
     // com o valor dos painéis digitado (tudo junto), "Você paga" e "Sobra" por cliente somem da tabela
     const pc = panelCost() == null, C = (h) => pc ? h : '';
     const table = rows.length ? `<div class="twrap"><table class="ktab rt"><thead><tr><th>Cliente</th><th>Lançado</th><th>Vence</th><th>Situação</th>${C('<th class="r">Você paga</th>')}<th class="r">Cobra</th><th class="r">Desconto</th><th class="r">Recebe</th>${C('<th class="r">Sobra</th>')}<th>Pagamento</th><th>Comentário</th><th></th></tr></thead><tbody>${rows.map(({ p, i }) => {
       const ds = discOf(p), nt = netOf(p), mg = nt - (p.cost || 0), rf = p.ref && rowById(p.ref), ni = refsOf(p.id).length;
       const mv = (p.moves || []).slice(-1)[0], sub = [p.months > 1 ? p.months + ' meses' : '', mv ? 'veio de ' + mv.fromName + ' em ' + fmtS(mv.d) : '', rf ? 'indicado por ' + rf.p.name : '', ni ? 'indicou ' + ni : ''].filter(Boolean).join(' · ');
       return `<tr><td class="nm"><b style="font-weight:500">${esc(p.name)}</b>${sub ? `<small class="muted" style="display:block">${esc(sub)}</small>` : ''}</td><td data-l="Lançado">${fmtS(p.start)}</td><td data-l="Vence">${fmtS(p.exp)}</td><td data-l="Situação"><span class="bdg ${i.cls}">${esc(i.lab)}</span></td>
-        ${C(`<td class="r" data-l="Você paga">${brl(p.cost)}</td>`)}<td class="r" data-l="Cobra">${brl(p.price)}</td><td class="r" data-l="Desconto" title="${ni ? 'inclui ' + brl(refDiscOf(p)) + ' por indicação' : ''}">${ds ? '−' + brl(ds) : '—'}</td><td class="r" data-l="Recebe"><b>${brl(nt)}</b></td>${C(`<td class="r ${mg < 0 ? 'neg' : ''}" data-l="Sobra">${brl(mg)}</td>`)}
-        <td data-l="Pagamento"><button class="bdg ${p.paid ? 'g' : 'y'}" data-sa="ppay" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Clique para trocar">${p.paid ? 'Recebido' : 'A receber'}</button></td>
+        ${C(`<td class="r" data-l="Você paga">${brl(p.cost)}</td>`)}<td class="r" data-l="Cobra">${p.free ? '<span class="muted">R$ 0,00</span>' : brl(p.price)}</td><td class="r" data-l="Desconto" title="${ni ? 'inclui ' + brl(refDiscOf(p)) + ' por indicação' : ''}">${ds ? '−' + brl(ds) : '—'}</td><td class="r" data-l="Recebe"><b>${brl(nt)}</b></td>${C(`<td class="r ${mg < 0 ? 'neg' : ''}" data-l="Sobra">${brl(mg)}</td>`)}
+        <td data-l="Pagamento">${p.free ? '<span class="bdg n" title="Você não cobra deste cliente">Grátis</span>' : `<button class="bdg ${p.paid ? 'g' : 'y'}" data-sa="ppay" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Clique para trocar">${p.paid ? 'Recebido' : 'A receber'}</button>`}</td>
         <td class="cmt" data-l="Comentário" title="${esc(p.note || '')}">${p.note ? esc(p.note) : '<span class="muted">—</span>'}</td>
         <td class="r ac" style="white-space:nowrap">${sv.url ? `<a class="ia pnl" href="${esc(sv.url)}" target="_blank" rel="noopener" title="Abrir painel ${esc(sv.name)}">${SVG_EXT}<span>Painel</span></a>` : ''}<button class="ia ${p.wa ? 'wai' : ''}" data-sa="pwa" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="${p.wa ? 'WhatsApp ' + esc(p.wa) : 'WhatsApp (sem número)'}">${SVG_WA}</button><button class="ia ${p.info ? 'inf' : ''}" data-sa="pinfo" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="${p.info ? 'Informações de acesso' : 'Colar informações de acesso'}">${SVG_INFO}</button><button class="ia" data-sa="pren" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Renovar (+${p.months || 1} mês)">${svgI('renew')}</button><button class="ia" data-sa="pmove" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Mudar de servidor">${SVG_MV}</button><button class="ia" data-sa="pedit" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Editar">${SVG_ED}</button><button class="ia" data-sa="pdel" data-s="${esc(sv.id)}" data-p="${esc(p.id)}" title="Apagar">${SVG_DEL}</button></td></tr>`;
     }).join('')}</tbody><tfoot><tr><td colspan="4" class="nm"><b>Total · ${all.length} cliente${all.length == 1 ? '' : 's'}</b>${ex ? ` <span class="bdg r">${ex} vencido${ex > 1 ? 's' : ''}</span>` : ''}</td>${C(`<td class="r" data-l="Você paga"><b>${brl(sp)}</b></td>`)}<td class="r" data-l="Cobra"><b>${brl(sc)}</b></td><td class="r" data-l="Desconto"><b>${sd ? '−' + brl(sd) : '—'}</b></td><td class="r" data-l="Recebe"><b>${brl(sn)}</b></td>${C(`<td class="r ${sn - sp < 0 ? 'neg' : ''}" data-l="Sobra"><b>${brl(sn - sp)}</b></td>`)}<td colspan="3" data-l="A receber">${sr ? `<span class="muted">a receber</span> <b>${brl(sr)}</b>` : ''}</td></tr></tfoot></table></div>`
@@ -697,8 +731,8 @@ function renderSrv() {
       <div class="svb">${table}</div></div>`;
   }).join('');
   $('#sStats').innerHTML = `<div class="stats">${[['', nCli, 'clientes em ' + SV.length + (SV.length == 1 ? ' servidor' : ' servidores')], ['gr', brl(tCob), 'total a cobrar (já com descontos)'], ['', brl(tDes), 'descontos'], ['pc', brl(panelCost() ?? tPag), panelCost() != null ? 'pago nos painéis por mês (digitado)' : 'pago nos painéis (clique para digitar)'], [tCob - (panelCost() ?? tPag) < 0 ? 'rd' : 'pk', brl(tCob - (panelCost() ?? tPag)), 'sobra'], [tRec ? 'yl' : '', brl(tRec), 'a receber'], [nExp ? 'rd' : '', nExp, 'vencidos'], [nSoon ? 'yl' : '', nSoon, 'vencem em ' + ALERT_DAYS + ' dias']].map(x => x[0] == 'pc' ? `<button class="st stb" data-sa="pcost" title="Digitar o valor pago nos painéis"><b>${x[1]}</b><small>${x[2]} ${SVG_ED}</small></button>` : `<div class="st ${x[0]}"><b>${x[1]}</b><small>${x[2]}</small></div>`).join('')}</div>
-    <div class="bar"><input class="in" id="sQ" placeholder="Buscar cliente ou comentário…" value="${esc(SQ)}">${[['all', 'Todos'], ['exp', 'Vencidos'], ['soon', 'Vencendo'], ['ok', 'Em dia'], ['none', 'Sem data'], ['rcv', 'A receber']].map(([k, l]) => `<button class="ch ${SF == k ? 'on' : ''}" data-sf="${k}">${l}</button>`).join('')}<button class="bt" id="sCol" title="Expandir ou recolher todos os servidores">${SV.every(x => COL.has(x.id)) ? 'Expandir tudo' : 'Recolher tudo'}</button><button class="bt" id="sCsv">Exportar CSV</button><button class="bt" id="sBk" title="Baixa um arquivo com os servidores e clientes (backup ou para abrir no outro site)">Salvar cópia</button></div>`;
-  $('#sBody').innerHTML = cards || `<div class="empty card">${q || SF != 'all' ? 'Nenhum cliente encontrado.' : 'Nenhum servidor. Cadastre em <b>Novo servidor</b>.'}</div>`;
+    <div class="bar"><input class="in" id="sQ" placeholder="Buscar cliente ou comentário…" value="${esc(SQ)}">${[['all', 'Todos'], ['exp', 'Vencidos'], ['soon', 'Vencendo'], ['ok', 'Em dia'], ['none', 'Sem data'], ['rcv', 'A receber'], ['free', 'Grátis']].map(([k, l]) => `<button class="ch ${SF == k ? 'on' : ''}" data-sf="${k}">${l}</button>`).join('')}<button class="bt" id="sCol" title="Expandir ou recolher todos os servidores">${SV.every(x => COL.has(x.id)) ? 'Expandir tudo' : 'Recolher tudo'}</button><button class="bt" id="sCsv">Exportar CSV</button><button class="bt" id="sBk" title="Baixa um arquivo com os servidores e clientes (backup ou para abrir no outro site)">Salvar cópia</button></div>`;
+  $('#sBody').innerHTML = cards || `<div class="empty card">${pq && !SVv.length ? 'Nenhum painel com “' + esc(PQ) + '”.' : q || SF != 'all' ? 'Nenhum cliente encontrado.' : 'Nenhum servidor. Cadastre em <b>Novo servidor</b>.'}</div>`;
   const qi = $('#sQ'); qi.oninput = () => { SQ = qi.value; const pos = qi.selectionStart; renderSrv(); const n = $('#sQ'); n.focus(); n.setSelectionRange(pos, pos) };
   $$('[data-sf]').forEach(b => b.onclick = () => { SF = b.dataset.sf; renderSrv() });
   $('#sCol').onclick = () => { colSet(SV.every(x => COL.has(x.id)) ? new Set() : new Set(SV.map(x => x.id))); renderSrv() };
@@ -707,7 +741,7 @@ function renderSrv() {
 function srvCsv() {
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', num = v => v == null ? '' : String(v).replace('.', ',');
   const lines = [['servidor', 'cliente', 'meses', 'lancado', 'vence', 'situacao', 'voce_paga', 'cobra', 'desconto', 'recebe', 'pagamento', 'indicado_por', 'comentario'].join(';')];
-  srvList().forEach(sv => (sv.plans || []).forEach(p => lines.push([sv.name, p.name, p.months || 1, fmtISO(p.start), fmtISO(p.exp), rowInfo(p).lab, num(p.cost), num(p.price), num(discOf(p)), num(netOf(p)), p.paid ? 'recebido' : 'a receber', p.ref && rowById(p.ref) ? rowById(p.ref).p.name : '', p.note || ''].map(q).join(';'))));
+  srvList().forEach(sv => (sv.plans || []).forEach(p => lines.push([sv.name, p.name, p.months || 1, fmtISO(p.start), fmtISO(p.exp), rowInfo(p).lab, num(p.cost), num(p.price), num(discOf(p)), num(netOf(p)), p.free ? 'grátis' : p.paid ? 'recebido' : 'a receber', p.ref && rowById(p.ref) ? rowById(p.ref).p.name : '', p.note || ''].map(q).join(';'))));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   a.download = 'ntplay-servidores-' + todayISO() + '.csv'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -741,7 +775,8 @@ function planBox(p) {
       <label class="f">Cobra do cliente (R$)<input class="in" data-f="price" inputmode="decimal" value="${esc(v(p && p.price))}" placeholder="ex.: 35,00"></label></div>
     <div class="row"><label class="f">Desconto fixo (R$)<input class="in" data-f="disc" inputmode="decimal" value="${esc(v(p && p.disc))}" placeholder="opcional"></label>
       <label class="f">Indicado por<select class="in" data-f="ref"><option value="">Ninguém</option>${allRows().filter(x => !p || x.p.id != p.id).sort((a, b) => a.p.name.localeCompare(b.p.name)).map(x => `<option value="${esc(x.p.id)}" ${p && p.ref == x.p.id ? 'selected' : ''}>${esc(x.p.name)} (${esc(x.sv.name)})</option>`).join('')}</select></label></div>
-    <label class="f" style="display:flex;align-items:center;gap:8px;color:var(--tx)"><input type="checkbox" data-f="paid" ${p && p.paid ? 'checked' : ''}>Já recebi o pagamento deste ciclo</label>
+    <label class="f" style="display:flex;align-items:center;gap:8px;color:var(--tx)"><input type="checkbox" data-f="free" ${p && p.free ? 'checked' : ''}>Grátis — não cobro deste cliente (valor fica zerado)</label>
+    <label class="f" style="display:flex;align-items:center;gap:8px;color:var(--tx)" data-paidl><input type="checkbox" data-f="paid" ${p && p.paid ? 'checked' : ''}>Já recebi o pagamento deste ciclo</label>
     <label class="f">WhatsApp do cliente<input class="in" data-f="wa" inputmode="tel" maxlength="20" value="${esc(p ? p.wa || '' : '')}" placeholder="ex.: (11) 98765-4321"></label>
     <label class="f">Comentário<textarea class="in" data-f="note" rows="2" maxlength="300" placeholder="Forma de pagamento, aparelho…">${esc(p ? p.note || '' : '')}</textarea></label>
     <div class="acts"><button class="bt" data-no>Cancelar</button><button class="bt pk" data-ok>Salvar</button></div>`, m => {
@@ -749,6 +784,8 @@ function planBox(p) {
     f('exp').oninput = () => touched = true;
     const auto = () => { if (!touched && f('start').value) f('exp').value = addMonths(f('start').value, parseInt(f('months').value) || 1) };
     f('start').oninput = auto; f('months').oninput = auto;
+    { const fr = $('[data-f="free"]', m), pr = $('[data-f="price"]', m), ds = $('[data-f="disc"]', m), pl = $('[data-paidl]', m);
+      const t = () => { [pr, ds].forEach(x => { if (x) { x.disabled = fr.checked; x.style.opacity = fr.checked ? .45 : 1 } }); if (pl) pl.classList.toggle('hide', fr.checked) }; fr.onchange = t; t() }
     $('[data-no]', m).onclick = () => { closeModal(); res(null) };
     $('[data-ok]', m).onclick = () => {
       const g = k => f(k).value.trim(), name = g('name'), months = Math.max(1, Math.min(36, parseInt(g('months')) || 1));
@@ -757,7 +794,7 @@ function planBox(p) {
       if ((g('cost') && cost == null) || (g('price') && price == null) || (g('disc') && disc == null)) return toast('Valor inválido. Use, por exemplo, 35 ou 35,90.', 1);
       if (g('wa') && waNum(g('wa')).length < 12) return toast('WhatsApp incompleto. Coloque DDD + número.', 1);
       if (g('start') && g('exp') && g('exp') < g('start')) return toast('O vencimento está antes do lançamento.', 1);
-      closeModal(); res({ name, months, start: g('start'), exp: g('exp'), cost, price, disc, ref: f('ref').value, wa: g('wa'), paid: f('paid').checked, note: g('note') });
+      closeModal(); res({ name, months, start: g('start'), exp: g('exp'), cost, price, disc, ref: f('ref').value, wa: g('wa'), paid: f('free').checked ? false : f('paid').checked, free: f('free').checked, note: g('note') });
     };
     f('name').focus();
   }));
@@ -790,13 +827,17 @@ $('#t-srv').onclick = async e => {
     if (!await confirmBox('Apagar servidor', `"${sv.name}" e os planos dele serão apagados.${n ? ' ' + n + ' cliente(s) ligado(s) a ele ficam marcados como "servidor removido".' : ''}`, 'Apagar', 1)) return;
     return saveGroups(withSrv(next, l => l.splice(l.indexOf(sv), 1)), 'Servidor apagado.');
   }
-  if (act == 'padd') { const o = await planBox(); if (!o) return; sv.plans.push({ id: gid(), ...o }); return saveGroups(next, 'Cliente adicionado.') }
+  if (act == 'padd') { const o = await planBox(); if (!o) return; const np = { id: gid(), ...o }; sv.plans.push(np); if (np.paid) { np.paidAt = todayISO(); payAdd(next, sv, np) } return saveGroups(next, 'Cliente adicionado.') }
   const p = sv.plans.find(x => x.id == b.dataset.p); if (!p) return;
-  if (act == 'pedit') { const o = await planBox(p); if (!o) return; Object.assign(p, o); return saveGroups(next, 'Cliente salvo.') }
+  if (act == 'pedit') { const o = await planBox(p); if (!o) return; const was = !!p.paid; Object.assign(p, o); if (p.paid && !was) { p.paidAt = todayISO(); payAdd(next, sv, p) } if (!p.paid && was) payDel(next, p); return saveGroups(next, 'Cliente salvo.') }
   if (act == 'pren') {
     const base = p.exp && p.exp > todayISO() ? p.exp : todayISO(), nx = addMonths(base, p.months || 1);
-    if (!await confirmBox('Renovar ' + p.name, `Vencimento passa de ${fmtISO(p.exp)} para ${fmtISO(nx)} (+${p.months || 1} mês).`, 'Renovar')) return;
-    p.exp = nx; p.renewed = todayISO(); p.paid = false; delete p.warned; return saveGroups(next, 'Renovado até ' + fmtISO(nx) + '. Marcado como a receber.');
+    const ch = p.free ? (await confirmBox('Renovar ' + p.name, `Cliente grátis. Vencimento passa de ${fmtISO(p.exp)} para ${fmtISO(nx)}.`, 'Renovar') ? 'free' : null) : await renewBox(p, nx); if (!ch) return;
+    p.exp = nx; p.renewed = todayISO(); delete p.warned;
+    if (ch == 'pago') { if (!p.paid) { p.paid = true; p.paidAt = todayISO(); payAdd(next, sv, p) } else p.paidAt = todayISO() }
+    else p.paid = false;
+    if (ch == 'free') return saveGroups(next, 'Renovado até ' + fmtISO(nx) + ' (grátis).');
+    return saveGroups(next, 'Renovado até ' + fmtISO(nx) + (ch == 'pago' ? '. Recebido ' + brl(netOf(p)) + '.' : '. Marcado como a receber.'));
   }
   if (act == 'pmove') {
     const others = withSrvList(next).filter(x => x.id != sv.id); if (!others.length) return toast('Cadastre outro servidor primeiro.', 1);
@@ -810,7 +851,8 @@ $('#t-srv').onclick = async e => {
   }
   if (act == 'pinfo') { const o = await infoBox(p, sv); if (o == null) return; p.info = o; p.infoAt = Date.now(); return saveGroups(next, o ? 'Informações salvas.' : 'Informações apagadas.') }
   if (act == 'pwa') { const o = await waSendBox(p, sv); if (!o) return; if (o.wa != (p.wa || '') || o.warn) { p.wa = o.wa; if (o.warn) p.warned = todayISO(); return saveGroups(next, o.warn ? 'Marcado como avisado hoje.' : 'WhatsApp salvo.') } return }
-  if (act == 'ppay') { p.paid = !p.paid; if (p.paid) p.paidAt = todayISO(); return saveGroups(next, p.paid ? p.name + ': recebido.' : p.name + ': a receber.') }
+  if (act == 'ppay' && p.free) return;
+  if (act == 'ppay') { p.paid = !p.paid; if (p.paid) { p.paidAt = todayISO(); payAdd(next, sv, p) } else payDel(next, p); return saveGroups(next, p.paid ? p.name + ': recebido ' + brl(netOf(p)) + ' (registrado em Recebidos).' : p.name + ': a receber.') }
   if (act == 'pdel') { if (!await confirmBox('Apagar cliente', `"${p.name}" será tirado de ${sv.name}.`, 'Apagar', 1)) return; sv.plans = sv.plans.filter(x => x != p); return saveGroups(next, 'Cliente apagado.') }
 };
 
@@ -906,18 +948,81 @@ function renderFin() {
     <div class="card"><h3>A receber por servidor</h3><p class="hint">Clientes ainda marcados como "A receber".</p>${bySrv.length ? hbars(bySrv, brl, '#3daa78') : '<p class="muted">Nada a receber.</p>'}
       <h3 style="margin-top:18px">Despesas nos últimos 6 meses</h3>${hbars(back.map(k => [mLab(k), eb[k]]), brl, '#d55a55')}</div>
   </div>
-  <div class="card" style="margin-top:12px"><h3>Despesas</h3><p class="hint">Gastos que não são o crédito de cada cliente: internet, anúncios, compra de créditos em lote, etc.</p>
+  <div class="card" style="margin-top:12px"><h3>Despesas</h3><p class="hint">Tudo o que sai: compra de créditos nos painéis (escolha o servidor), internet, anúncios, etc. Entra no resultado do mês na aba Recebidos.</p>
     <div class="row" style="margin-bottom:12px"><label class="f" style="flex:0 1 150px">Data<input class="in" type="date" id="eD" value="${todayISO()}"></label><label class="f" style="flex:2 1 200px">Descrição<input class="in" id="eT" maxlength="80" placeholder="ex.: 100 créditos Playdragon"></label>
-      <label class="f">Categoria<select class="in" id="eC">${CATS.map(c => `<option>${c}</option>`).join('')}</select></label><label class="f" style="flex:0 1 130px">Valor (R$)<input class="in" id="eV" inputmode="decimal" placeholder="0,00"></label><button class="bt pk" id="eAdd" style="flex:0 0 auto">Lançar</button></div>
-    ${E.length ? `<div class="twrap"><table class="ktab"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th class="r">Valor</th><th></th></tr></thead><tbody>${shown.map(e => `<tr><td>${fmtISO(e.date)}</td><td>${esc(e.desc)}</td><td class="muted">${esc(e.cat || '')}</td><td class="r">${brl(e.value)}</td><td class="r"><button class="ia" data-ed="${esc(e.id)}" title="Apagar">${SVG_DEL}</button></td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3"><b>Total lançado</b></td><td class="r"><b>${brl(E.reduce((n, e) => n + (e.value || 0), 0))}</b></td><td></td></tr></tfoot></table></div>${sorted.length > 12 ? `<button class="bt sm" id="eMore" style="margin-top:8px">${FEXP ? 'Mostrar menos' : 'Mostrar todas (' + sorted.length + ')'}</button>` : ''}` : '<p class="muted">Nenhuma despesa lançada.</p>'}</div>`;
+      <label class="f">Categoria<select class="in" id="eC">${CATS.map(c => `<option>${c}</option>`).join('')}</select></label><label class="f" id="eSl">Servidor<select class="in" id="eS">${srvList().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label><label class="f" style="flex:0 1 130px">Valor (R$)<input class="in" id="eV" inputmode="decimal" placeholder="0,00"></label><button class="bt pk" id="eAdd" style="flex:0 0 auto">Lançar</button></div>
+    ${E.length ? `<div class="twrap"><table class="ktab"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th class="r">Valor</th><th></th></tr></thead><tbody>${shown.map(e => `<tr><td>${fmtISO(e.date)}</td><td>${esc(e.desc)}</td><td class="muted">${esc(e.cat || '')}${e.sname ? ' · ' + esc(e.sname) : ''}</td><td class="r">${brl(e.value)}</td><td class="r"><button class="ia" data-ed="${esc(e.id)}" title="Apagar">${SVG_DEL}</button></td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3"><b>Total lançado</b></td><td class="r"><b>${brl(E.reduce((n, e) => n + (e.value || 0), 0))}</b></td><td></td></tr></tfoot></table></div>${sorted.length > 12 ? `<button class="bt sm" id="eMore" style="margin-top:8px">${FEXP ? 'Mostrar menos' : 'Mostrar todas (' + sorted.length + ')'}</button>` : ''}` : '<p class="muted">Nenhuma despesa lançada.</p>'}</div>`;
   $('#eAdd').onclick = () => {
     const date = $('#eD').value, desc = $('#eT').value.trim(), value = money($('#eV').value);
     if (!date || !desc) return toast('Preencha a data e a descrição.', 1); if (!value) return toast('Informe o valor.', 1);
-    saveRec(r => r.expenses.push({ id: gid(), date, desc, cat: $('#eC').value, value }), 'Despesa lançada.');
+    const cat = $('#eC').value, sv = cat == CATS[0] ? srvList().find(x => x.id == $('#eS').value) : null;
+    saveRec(r => r.expenses.push({ id: gid(), date, desc, cat, value, ...(sv ? { sid: sv.id, sname: sv.name } : {}) }), 'Despesa lançada.');
   };
+  { const c = $('#eC'), sl = $('#eSl'), t = () => sl.classList.toggle('hide', c.value != CATS[0]); c.onchange = t; t() }
   $$('[data-ed]', $('#fBody')).forEach(b => b.onclick = async () => { if (!await confirmBox('Apagar despesa', 'Esta despesa será apagada.', 'Apagar', 1)) return; saveRec(r => r.expenses = r.expenses.filter(e => e.id != b.dataset.ed), 'Despesa apagada.') });
   const mb = $('#eMore'); if (mb) mb.onclick = () => { FEXP = !FEXP; renderFin() };
 }
+
+// --- recebidos (histórico por mês e ano) ---
+let RY = null, RM = null;
+function renderRcb() {
+  if (!GLOADED || !$('#rbBody')) return;
+  const P = (REC().payments || []).slice().sort((a, b) => (b.d || '').localeCompare(a.d || ''));
+  const cy = +todayISO().slice(0, 4), years = [...new Set(P.map(x => +x.d.slice(0, 4)).concat(cy))].sort((a, b) => b - a);
+  if (!RY || !years.includes(RY)) RY = cy;
+  const keys = Array.from({ length: 12 }, (_, i) => RY + '-' + String(i + 1).padStart(2, '0')), byM = Object.fromEntries(keys.map(k => [k, 0])), nM = Object.fromEntries(keys.map(k => [k, 0]));
+  P.forEach(x => { const k = x.d.slice(0, 7); if (k in byM) { byM[k] += x.v || 0; nM[k]++ } });
+  // saiu = despesas lançadas no mês; se no mês não houver compra de crédito lançada e houver "pago nos painéis" digitado, usa esse valor
+  const E = REC().expenses || [], outM = Object.fromEntries(keys.map(k => [k, 0])), credM = {}, pcv = panelCost();
+  E.forEach(e => { const k = (e.date || '').slice(0, 7); if (k in outM) { outM[k] += e.value || 0; if (e.cat == CATS[0]) credM[k] = 1 } });
+  const curK = curMonth(); keys.forEach(k => { if (pcv && !credM[k] && k <= curK && (byM[k] || outM[k])) outM[k] += pcv });
+  const sobM = Object.fromEntries(keys.map(k => [k, byM[k] - outM[k]])), totOut = keys.reduce((n, k) => n + outM[k], 0);
+  const tot = keys.reduce((n, k) => n + byM[k], 0), withV = keys.filter(k => byM[k] > 0), cur = curMonth();
+  if (!RM || RM.slice(0, 4) != String(RY)) RM = RY == cy ? cur : (withV.slice(-1)[0] || keys[0]);
+  const list = P.filter(x => x.d.slice(0, 7) == RM), bySv = {}; list.forEach(x => bySv[x.sname] = (bySv[x.sname] || 0) + (x.v || 0));
+  const best = withV.length ? withV.reduce((a, b) => byM[a] >= byM[b] ? a : b) : null;
+  $('#rbBody').innerHTML = `<div class="bar"><span class="muted">Ano</span>${years.map(y => `<button class="ch ${y == RY ? 'on' : ''}" data-ry="${y}">${y}</button>`).join('')}<span style="flex:1"></span><button class="bt" data-rb="add"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Lançar recebimento</button></div>
+  <div class="stats">${[['gr', brl(tot), 'entrou em ' + RY], ['rd', brl(totOut), 'saiu em ' + RY], [tot - totOut < 0 ? 'rd' : 'pk', brl(tot - totOut), 'sobrou em ' + RY], ['', RY == cy ? brl(sobM[cur]) : '—', RY == cy ? 'sobrou em ' + mLab(cur) + ' até agora' : 'mês atual (outro ano)'], ['', brl(withV.length ? tot / withV.length : 0), 'média que entra por mês'], ['', best ? mLab(best) : '—', 'melhor mês' + (best ? ' (' + brl(byM[best]) + ')' : '')]].map(x => `<div class="st ${x[0]}"><b>${x[1]}</b><small>${x[2]}</small></div>`).join('')}</div>
+  <div class="card"><h3>Entrou, saiu e sobrou em ${RY}</h3><p class="hint">Entrou = pagamentos recebidos (pela data). Saiu = compras de crédito e despesas lançadas no Financeiro. Clique num mês da tabela para ver os detalhes.</p>${gbars(keys, [{ n: 'Entrou', c: '#3daa78', v: byM }, { n: 'Saiu', c: '#d55a55', v: outM }, { n: 'Sobrou', c: '#d0477b', v: Object.fromEntries(keys.map(k => [k, Math.max(0, sobM[k])])) }])}</div>
+  <div class="grid g2" style="margin-top:12px;align-items:start">
+    <div class="card"><h3>Meses de ${RY}</h3><div class="twrap"><table class="ktab" style="min-width:0"><thead><tr><th>Mês</th><th class="r">Pagtos</th><th class="r">Entrou</th><th class="r">Saiu</th><th class="r">Sobrou</th></tr></thead><tbody>${keys.slice().reverse().filter(k => k <= cur || byM[k]).map(k => `<tr class="rbm ${k == RM ? 'on' : ''}" data-rm="${k}"><td>${mLab(k)}${k == cur ? ' <span class="bdg p">atual</span>' : ''}</td><td class="r">${nM[k]}</td><td class="r">${brl(byM[k])}</td><td class="r">${outM[k] ? brl(outM[k]) : '—'}</td><td class="r ${sobM[k] < 0 ? 'neg' : ''}"><b>${brl(sobM[k])}</b></td></tr>`).join('')}</tbody><tfoot><tr><td><b>Total</b></td><td class="r"><b>${keys.reduce((n, k) => n + nM[k], 0)}</b></td><td class="r"><b>${brl(tot)}</b></td><td class="r"><b>${brl(totOut)}</b></td><td class="r ${tot - totOut < 0 ? 'neg' : ''}"><b>${brl(tot - totOut)}</b></td></tr></tfoot></table></div></div>
+    <div class="card"><h3>${mLab(RM)}</h3><p class="hint">Entrou ${brl(byM[RM] || 0)} · saiu ${brl(outM[RM] || 0)} · sobrou <b>${brl(sobM[RM] || 0)}</b> · ${list.length} pagamento(s)</p>
+      ${Object.keys(bySv).length > 1 ? hbars(Object.entries(bySv).sort((a, b) => b[1] - a[1]), brl, '#3daa78') : ''}
+      ${(() => { const out = E.filter(e => (e.date || '').slice(0, 7) == RM); const pcx = pcv && !credM[RM] && RM <= curK && (byM[RM] || outM[RM]); return out.length || pcx ? `<h3 style="margin-top:16px">Saídas de ${mLab(RM)} · ${brl(outM[RM])}</h3><div class="twrap" style="margin-top:6px"><table class="ktab" style="min-width:0"><tbody>${out.map(e => `<tr><td>${fmtS(e.date)}</td><td>${esc(e.desc)}${e.sname ? ' <span class="muted">· ' + esc(e.sname) + '</span>' : ''}</td><td class="r">${brl(e.value)}</td></tr>`).join('')}${pcx ? `<tr><td>—</td><td class="muted">Pago nos painéis (valor digitado na aba Servidores)</td><td class="r">${brl(pcv)}</td></tr>` : ''}</tbody></table></div>` : '' })()}
+      ${list.length ? `<h3 style="margin-top:16px">Entradas de ${mLab(RM)}</h3><div class="twrap" style="margin-top:6px"><table class="ktab" style="min-width:0"><thead><tr><th>Data</th><th>Cliente</th><th>Servidor</th><th class="r">Valor</th><th></th></tr></thead><tbody>${list.map(x => `<tr><td>${fmtS(x.d)}</td><td>${esc(x.name)}${x.auto ? ' <span class="muted" title="Já estava como Recebido antes do histórico existir">*</span>' : ''}</td><td class="muted">${esc(x.sname)}</td><td class="r">${brl(x.v)}</td><td class="r"><button class="ia" data-rd="${esc(x.id)}" title="Apagar este registro">${SVG_DEL}</button></td></tr>`).join('')}</tbody></table></div>` : ''}</div>
+  </div>
+  <p class="muted" style="margin-top:12px">Todo "Recebido" marcado na aba Servidores (ou no Renovar) entra aqui com a data. Cada cliente volta sozinho para "A receber" no dia do vencimento dele; o que já foi recebido continua guardado aqui. Para o "Saiu" ficar certo, lance cada compra de crédito no Financeiro.</p>`;
+}
+function renewBox(p, nx) {
+  return new Promise(res => modal(`<h3>Renovar ${esc(p.name)}</h3>
+    <p class="muted">Vencimento passa de ${fmtISO(p.exp)} para <b>${fmtISO(nx)}</b> (+${p.months || 1} mês). ${p.paid ? 'Ele já está como Recebido; o pagamento registrado continua.' : 'Você já recebeu o pagamento desta renovação?'}</p>
+    <div class="acts">${p.paid ? '<button class="bt" data-no>Cancelar</button><button class="bt pk" data-pg>Renovar</button>' : `<button class="bt" data-no>Cancelar</button><button class="bt" data-ab>Renovar · a receber</button><button class="bt pk" data-pg>Renovar · recebi ${brl(netOf(p))}</button>`}</div>`, m => {
+    $('[data-no]', m).onclick = () => { closeModal(); res(null) };
+    $('[data-pg]', m).onclick = () => { closeModal(); res('pago') };
+    const ab = $('[data-ab]', m); if (ab) ab.onclick = () => { closeModal(); res('aberto') };
+  }));
+}
+function rcbAddBox() {
+  const rows = allRows().sort((a, b) => a.p.name.localeCompare(b.p.name));
+  return new Promise(res => modal(`<h3>Lançar recebimento</h3><p class="muted">Para registrar um pagamento antigo ou feito fora da tabela. Não muda o status do cliente.</p>
+    <label class="f">Cliente<select class="in" data-f="c">${rows.map(x => `<option value="${esc(x.p.id)}">${esc(x.p.name)} (${esc(x.sv.name)})</option>`).join('')}<option value="">Outro (digitar nome)</option></select></label>
+    <label class="f hide" data-on="o">Nome<input class="in" data-f="n" maxlength="60"></label>
+    <div class="row"><label class="f">Data<input class="in" type="date" data-f="d" value="${todayISO()}"></label><label class="f">Valor (R$)<input class="in" data-f="v" inputmode="decimal"></label></div>
+    <div class="acts"><button class="bt" data-no>Cancelar</button><button class="bt pk" data-ok>Lançar</button></div>`, m => {
+    const c = $('[data-f="c"]', m), v = $('[data-f="v"]', m), sync = () => { const x = rows.find(r => r.p.id == c.value); $('[data-on="o"]', m).classList.toggle('hide', !!c.value); if (x && !v.dataset.t) v.value = String(netOf(x.p)).replace('.', ',') };
+    c.onchange = () => { v.dataset.t = ''; sync() }; v.oninput = () => v.dataset.t = 1; sync();
+    $('[data-no]', m).onclick = () => { closeModal(); res(null) };
+    $('[data-ok]', m).onclick = () => { const x = rows.find(r => r.p.id == c.value), n = x ? x.p.name : $('[data-f="n"]', m).value.trim(), d = $('[data-f="d"]', m).value, val = money(v.value);
+      if (!n) return toast('Informe o cliente.', 1); if (!d) return toast('Informe a data.', 1); if (!val) return toast('Informe o valor.', 1);
+      closeModal(); res({ id: gid(), d, pid: x ? x.p.id : '', name: n, sid: x ? x.sv.id : '', sname: x ? x.sv.name : '—', v: val, man: 1 }) };
+  }));
+}
+$('#t-rcb').onclick = async e => {
+  const y = e.target.closest('[data-ry]'); if (y) { RY = +y.dataset.ry; RM = null; return renderRcb() }
+  const m = e.target.closest('[data-rm]'); if (m) { RM = m.dataset.rm; return renderRcb() }
+  const a = e.target.closest('[data-rb="add"]'); if (a) { const o = await rcbAddBox(); if (!o) return; RY = +o.d.slice(0, 4); RM = o.d.slice(0, 7); return saveRec(r => r.payments.push(o), 'Recebimento lançado.') }
+  const d = e.target.closest('[data-rd]'); if (d) { if (!await confirmBox('Apagar registro', 'Este pagamento sai do histórico de Recebidos. O status do cliente não muda.', 'Apagar', 1)) return; return saveRec(r => r.payments = r.payments.filter(x => x.id != d.dataset.rd), 'Registro apagado.') }
+};
 
 // --- comentários ---
 function renderCom() {
