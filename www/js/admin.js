@@ -292,6 +292,7 @@ async function loadUsers() {
   catch (e) { $('#upd').textContent = ''; toast(e.message, 1); if (/administrador/i.test(e.message)) logout() }
 }
 $('#bRef').onclick = loadUsers;
+$('#t-geral').addEventListener('click', e => { const b = e.target.closest('[data-gt]'); if (b) go(b.dataset.gt) });
 function renderAll() { renderGeral(); renderContas(); renderClientes(); fillAccSelect(); if (GLOADED) renderGrp() }
 
 /* ================= sigma e grupos =================
@@ -349,7 +350,7 @@ function memberInfo(m) {
 }
 const inAlert = i => !i.none && i.d <= ALERT_DAYS && i.d > -ALERT_PAST;
 
-function renderGrp() { renderGroups(); renderSrv(); renderInd(); renderFin(); renderCom(); renderRcb(); renderHero(); setTimeout(payCheck, 0) }
+function renderGrp() { if ($('#gBiz')) try { renderGeral() } catch (e) { } renderGroups(); renderSrv(); renderInd(); renderFin(); renderCom(); renderRcb(); renderHero(); setTimeout(payCheck, 0) }
 /* banner do topo (só no servidores.html): saudação, data, resumo do dia e atalhos */
 function renderHero() {
   const el = $('#hero'); if (!el || !ONLY.length || !GLOADED) return;
@@ -762,7 +763,7 @@ function renderSrv() {
   $('#sBody').innerHTML = cards || `<div class="empty card">${pq && !SVv.length ? 'Nenhum painel ou cliente com “' + esc(PQ) + '”.' : q || SF != 'all' ? 'Nenhum cliente encontrado.' : 'Nenhum servidor. Cadastre em <b>Novo servidor</b>.'}</div>`;
   const qi = $('#sQ'); qi.oninput = () => { SQ = qi.value; const pos = qi.selectionStart; renderSrv(); const n = $('#sQ'); n.focus(); n.setSelectionRange(pos, pos) };
   $$('[data-sf]').forEach(b => b.onclick = () => { SF = b.dataset.sf; renderSrv() });
-  $('#sMore').onclick = e => { e.stopPropagation(); const allc = SV.every(x => COL.has(x.id)); srvMenu($('#sMore'), [{ l: allc ? 'Expandir todos os servidores' : 'Recolher todos os servidores', attrs: 'data-mx="col"' }, { l: 'Exportar planilha (CSV)', attrs: 'data-mx="csv"' }, { l: 'Salvar cópia (backup)', attrs: 'data-mx="bk"' }, '-', { l: 'Valor pago nos painéis', attrs: 'data-sa="pcost"' }]) };
+  $('#sMore').onclick = e => { e.stopPropagation(); const allc = SV.every(x => COL.has(x.id)); srvMenu($('#sMore'), [{ l: allc ? 'Expandir todos os servidores' : 'Recolher todos os servidores', attrs: 'data-mx="col"' }, { l: 'Exportar planilha (CSV)', attrs: 'data-mx="csv"' }, { l: 'Salvar cópia (backup)', attrs: 'data-mx="bk"' }, '-', { l: 'Valor padrão pago nos painéis', attrs: 'data-sa="pcost"' }]) };
 }
 function srvCsv() {
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', num = v => v == null ? '' : String(v).replace('.', ',');
@@ -954,10 +955,13 @@ function donutSvg(parts, center, sub) {
 const CATS = ['Crédito de painel', 'Internet', 'Anúncio', 'Equipamento', 'Outros'];
 let FM = null;
 function finIn(k) { return (REC().payments || []).filter(x => (x.d || '').slice(0, 7) == k) }
+// valor pago nos painéis (geral, de todos juntos) num mês: o digitado para aquele mês (pode ser 0) ou o valor padrão
+const panelMonth = k => { const m = ((REC().cfg || {}).panelMonth || {})[k]; return m == null || m === '' ? null : Number(m) };
 function finOut(k) {
-  const items = (REC().expenses || []).filter(e => (e.date || '').slice(0, 7) == k), pcv = panelCost();
-  const hasCred = items.some(e => e.cat == CATS[0]), fb = pcv && !hasCred && k <= curMonth() && (finIn(k).length || items.length) ? pcv : 0;
-  return { items, fb, total: items.reduce((n, e) => n + (e.value || 0), 0) + fb };
+  const items = (REC().expenses || []).filter(e => (e.date || '').slice(0, 7) == k), pcv = panelCost(), pm = panelMonth(k);
+  const hasCred = items.some(e => e.cat == CATS[0]);
+  const fb = pm != null ? pm : pcv && !hasCred && k <= curMonth() && (finIn(k).length || items.length) ? pcv : 0;
+  return { items, fb, pm, fbOn: pm != null || fb > 0, total: items.reduce((n, e) => n + (e.value || 0), 0) + fb };
 }
 const sumV = l => l.reduce((n, x) => n + (x.v || 0), 0);
 const pct = (a, b) => b ? Math.round((a - b) / Math.abs(b) * 100) : null;
@@ -981,7 +985,7 @@ function renderFin() {
   const cred = out.items.filter(e => e.cat == CATS[0]).reduce((n, e) => n + e.value, 0) + out.fb, outras = out.total - cred;
   const bySv = srvList().map(sv => { const e = sumV(inL.filter(x => x.sid == sv.id)), c = out.items.filter(x => x.sid == sv.id).reduce((n, x) => n + x.value, 0), n = new Set(inL.filter(x => x.sid == sv.id).map(x => x.pid || x.name)).size; return { sv, e, c, n } }).filter(x => x.e || x.c || (sv => (sv.plans || []).length)(x.sv));
   const topSv = bySv.filter(x => x.e || x.c).sort((a, b) => (b.e - b.c) - (a.e - a.c))[0], nPag = new Set(inL.map(x => x.pid || x.name)).size;
-  const byCat = {}; out.items.forEach(e => byCat[e.cat || 'Outros'] = (byCat[e.cat || 'Outros'] || 0) + e.value); if (out.fb) byCat['Painéis (valor digitado)'] = (byCat['Painéis (valor digitado)'] || 0) + out.fb;
+  const byCat = {}; out.items.forEach(e => byCat[e.cat || 'Outros'] = (byCat[e.cat || 'Outros'] || 0) + e.value); if (out.fb) byCat['Pago nos painéis'] = (byCat['Pago nos painéis'] || 0) + out.fb;
   const isCur = FM == cur, kpi = (cls, v, lab, sub) => `<div class="fk ${cls}"><small>${lab}</small><b>${v}</b><div class="fs">${sub || ''}</div></div>`;
   const rowBtn = (x, label) => `${x.p.wa ? `<a class="ia wai" href="${esc(waLink(x.p, x.sv))}" target="_blank" rel="noopener" title="Cobrar no WhatsApp">${SVG_WA}</a>` : ''}<button class="bt sm" data-fr="${esc(x.sv.id)}|${esc(x.p.id)}">${label}</button>`;
   $('#fBody').innerHTML = `
@@ -1011,10 +1015,10 @@ function renderFin() {
   <div class="fgrid">
     <div class="card"><div class="fh"><h3>Despesas de ${esc(mLab(FM))}</h3><span class="bdg r">${brl(out.total)}</span></div>
       ${Object.keys(byCat).length ? hbars(Object.entries(byCat).sort((a, b) => b[1] - a[1]), brl, '#d55a55') : ''}
-      ${out.items.length || out.fb ? `<div class="twrap" style="margin-top:10px"><table class="ktab ft"><tbody>${out.items.sort((a, b) => b.date.localeCompare(a.date)).map(e => `<tr><td>${fmtS(e.date)}</td><td>${esc(e.desc)}<small class="muted" style="display:block">${esc(e.cat || '')}${e.sname ? ' · ' + esc(e.sname) : ''}</small></td><td class="r">${brl(e.value)}</td><td class="r"><button class="ia" data-fd="${esc(e.id)}" title="Apagar">${SVG_DEL}</button></td></tr>`).join('')}${out.fb ? `<tr><td>—</td><td>Pago nos painéis<small class="muted" style="display:block">valor digitado na aba Servidores (sai quando você lança uma compra de crédito)</small></td><td class="r">${brl(out.fb)}</td><td></td></tr>` : ''}</tbody></table></div>` : '<p class="muted">Nenhuma despesa neste mês. Use <b>Lançar despesa</b>.</p>'}</div>
+      ${out.items.length || out.fbOn || FM <= cur ? `<div class="twrap" style="margin-top:10px"><table class="ktab ft"><tbody>${out.items.sort((a, b) => b.date.localeCompare(a.date)).map(e => `<tr><td>${fmtS(e.date)}</td><td>${esc(e.desc)}<small class="muted" style="display:block">${esc(e.cat || '')}${e.sname ? ' · ' + esc(e.sname) : ''}</small></td><td class="r">${brl(e.value)}</td><td class="r"><button class="ia" data-fd="${esc(e.id)}" title="Apagar">${SVG_DEL}</button></td></tr>`).join('')}${FM <= cur ? `<tr class="pmr"><td>—</td><td>Pago nos painéis<small class="muted" style="display:block">${out.pm != null ? (out.pm ? 'valor geral deste mês (todos os painéis)' : 'você marcou que não pagou painel neste mês') : out.fb ? 'valor padrão (todos os painéis) · altere se neste mês foi diferente' : 'nenhum valor neste mês'}</small></td><td class="r">${brl(out.fb)}</td><td class="r"><button class="ia" data-fpm title="Alterar o valor deste mês">${SVG_ED}</button></td></tr>` : ''}</tbody></table></div>` : '<p class="muted">Nenhuma despesa neste mês. Use <b>Lançar despesa</b>.</p>'}</div>
     <div class="card"><h3>Resultado por servidor</h3><p class="hint">${esc(mLab(FM))}: o que entrou de cada painel e o que você gastou em créditos nele.</p>
       ${bySv.length ? `<div class="twrap"><table class="ktab ft"><thead><tr><th>Servidor</th><th class="r">Pagaram</th><th class="r">Entrou</th><th class="r">Créditos</th><th class="r">Sobrou</th></tr></thead><tbody>${bySv.sort((a, b) => (b.e - b.c) - (a.e - a.c)).map(x => `<tr><td>${esc(x.sv.name)}</td><td class="r">${x.n}</td><td class="r">${brl(x.e)}</td><td class="r">${x.c ? brl(x.c) : '—'}</td><td class="r ${x.e - x.c < 0 ? 'neg' : ''}"><b>${brl(x.e - x.c)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Sem movimento.</p>'}
-      ${out.fb ? '<p class="muted" style="margin-top:8px">O valor digitado dos painéis não é de um servidor específico, por isso não entra nesta tabela.</p>' : ''}</div>
+      ${out.fb ? '<p class="muted" style="margin-top:8px">O valor pago nos painéis é geral (de todos juntos), por isso não aparece por servidor.</p>' : ''}</div>
   </div>
   <p class="muted" style="margin-top:12px">Entrou = pagamentos registrados pela data em que você recebeu (Renovar · recebi, ou Recebido). Saiu = despesas lançadas. O histórico completo de cada ano fica na aba Recebidos.</p>`;
 }
@@ -1023,7 +1027,7 @@ function despBox() {
   return new Promise(res => modal(`<h3>Lançar despesa</h3>
     <div class="row"><label class="f" style="flex:0 1 160px">Data<input class="in" type="date" data-f="d" value="${todayISO()}"></label><label class="f">Valor (R$)<input class="in" data-f="v" inputmode="decimal" placeholder="0,00"></label></div>
     <label class="f">Categoria<select class="in" data-f="c">${CATS.map(c => `<option>${c}</option>`).join('')}</select></label>
-    <label class="f" data-sl>Servidor (de qual painel comprou os créditos)<select class="in" data-f="s">${srvList().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
+    <label class="f" data-sl>Servidor<select class="in" data-f="s"><option value="">Geral (todos os painéis)</option>${srvList().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
     <label class="f">Descrição<input class="in" data-f="t" maxlength="80" placeholder="ex.: 10 créditos"></label>
     <div class="acts"><button class="bt" data-no>Cancelar</button><button class="bt pk" data-ok>Lançar</button></div>`, m => {
     const f = k => $(`[data-f="${k}"]`, m), tg = () => $('[data-sl]', m).classList.toggle('hide', f('c').value != CATS[0]); f('c').onchange = tg; tg();
@@ -1031,7 +1035,7 @@ function despBox() {
     $('[data-ok]', m).onclick = () => {
       const date = f('d').value, value = money(f('v').value), cat = f('c').value, sv = cat == CATS[0] ? srvList().find(x => x.id == f('s').value) : null;
       if (!date) return toast('Informe a data.', 1); if (!value) return toast('Informe o valor.', 1);
-      const desc = f('t').value.trim() || (sv ? 'Créditos ' + sv.name : cat);
+      const desc = f('t').value.trim() || (sv ? 'Créditos ' + sv.name : cat == CATS[0] ? 'Créditos dos painéis' : cat);
       closeModal(); res({ id: gid(), date, desc, cat, value, ...(sv ? { sid: sv.id, sname: sv.name } : {}) });
     };
     f('v').focus();
@@ -1039,6 +1043,12 @@ function despBox() {
 }
 $('#t-fin').onclick = async e => {
   const nv = e.target.closest('[data-fm]'); if (nv) { const d = +nv.dataset.fm; FM = d ? addMonths(FM + '-01', d).slice(0, 7) : curMonth(); if (FM > curMonth()) FM = curMonth(); return renderFin() }
+  if (e.target.closest('[data-fpm]')) {
+    const pm = panelMonth(FM), pd = panelCost(), o = await askBox('Pago nos painéis · ' + mLab(FM), 'Quanto você pagou nos painéis neste mês, somando todos. Coloque 0 se não pagou. Deixe vazio para usar o valor padrão' + (pd != null ? ' (' + brl(pd) + ')' : '') + '.', [{ k: 'v', label: 'Valor do mês (R$)', v: pm != null ? String(pm).replace('.', ',') : '' }], 'Salvar');
+    if (!o) return; const t = o.v.trim(), n = t === '' ? null : t.replace(/[^\d]/g, '') === '0' || /^0+([.,]0+)?$/.test(t) ? 0 : money(t);
+    if (t !== '' && n == null) return toast('Valor inválido. Use, por exemplo, 0, 150 ou 150,00.', 1);
+    return saveRec(r => { r.cfg.panelMonth = r.cfg.panelMonth || {}; if (n == null) delete r.cfg.panelMonth[FM]; else r.cfg.panelMonth[FM] = n }, n == null ? 'Voltou ao valor padrão.' : n == 0 ? 'Marcado: sem pagamento de painel em ' + mLab(FM) + '.' : 'Valor de ' + mLab(FM) + ' salvo.');
+  }
   const a = e.target.closest('[data-fa]');
   if (a && a.dataset.fa == 'desp') { const o = await despBox(); if (!o) return; FM = o.date.slice(0, 7); return saveRec(r => r.expenses.push(o), 'Despesa lançada.') }
   if (a && a.dataset.fa == 'rec') { const o = await rcbAddBox(); if (!o) return; FM = o.d.slice(0, 7); return saveRec(r => r.payments.push(o), 'Recebimento lançado.') }
@@ -1064,22 +1074,21 @@ function renderRcb() {
   const keys = Array.from({ length: 12 }, (_, i) => RY + '-' + String(i + 1).padStart(2, '0')), byM = Object.fromEntries(keys.map(k => [k, 0])), nM = Object.fromEntries(keys.map(k => [k, 0]));
   P.forEach(x => { const k = x.d.slice(0, 7); if (k in byM) { byM[k] += x.v || 0; nM[k]++ } });
   // saiu = despesas lançadas no mês; se no mês não houver compra de crédito lançada e houver "pago nos painéis" digitado, usa esse valor
-  const E = REC().expenses || [], outM = Object.fromEntries(keys.map(k => [k, 0])), credM = {}, pcv = panelCost();
-  E.forEach(e => { const k = (e.date || '').slice(0, 7); if (k in outM) { outM[k] += e.value || 0; if (e.cat == CATS[0]) credM[k] = 1 } });
-  const curK = curMonth(); keys.forEach(k => { if (pcv && !credM[k] && k <= curK && (byM[k] || outM[k])) outM[k] += pcv });
+  const FO = Object.fromEntries(keys.map(k => [k, finOut(k)])), outM = Object.fromEntries(keys.map(k => [k, FO[k].total]));
   const sobM = Object.fromEntries(keys.map(k => [k, byM[k] - outM[k]])), totOut = keys.reduce((n, k) => n + outM[k], 0);
   const tot = keys.reduce((n, k) => n + byM[k], 0), withV = keys.filter(k => byM[k] > 0), cur = curMonth();
   if (!RM || RM.slice(0, 4) != String(RY)) RM = RY == cy ? cur : (withV.slice(-1)[0] || keys[0]);
   const list = P.filter(x => x.d.slice(0, 7) == RM), bySv = {}; list.forEach(x => bySv[x.sname] = (bySv[x.sname] || 0) + (x.v || 0));
+  const mv = keys.filter(k => nM[k] || outM[k] || k == cur).map(k => keys.indexOf(k)), lastI = mv.length ? mv[mv.length - 1] : 11, chK = keys.slice(Math.max(0, Math.min(mv.length ? mv[0] : 0, lastI - 5)), lastI + 1);
   const best = withV.length ? withV.reduce((a, b) => byM[a] >= byM[b] ? a : b) : null;
   $('#rbBody').innerHTML = `<div class="bar"><span class="muted">Ano</span>${years.map(y => `<button class="ch ${y == RY ? 'on' : ''}" data-ry="${y}">${y}</button>`).join('')}<span style="flex:1"></span><button class="bt" data-rb="add"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Lançar recebimento</button></div>
-  <div class="stats">${[['gr', brl(tot), 'entrou em ' + RY], ['rd', brl(totOut), 'saiu em ' + RY], [tot - totOut < 0 ? 'rd' : 'pk', brl(tot - totOut), 'sobrou em ' + RY], ['', RY == cy ? brl(sobM[cur]) : '—', RY == cy ? 'sobrou em ' + mLab(cur) + ' até agora' : 'mês atual (outro ano)'], ['', brl(withV.length ? tot / withV.length : 0), 'média que entra por mês'], ['', best ? mLab(best) : '—', 'melhor mês' + (best ? ' (' + brl(byM[best]) + ')' : '')]].map(x => `<div class="st ${x[0]}"><b>${x[1]}</b><small>${x[2]}</small></div>`).join('')}</div>
-  <div class="card"><h3>Entrou, saiu e sobrou em ${RY}</h3><p class="hint">Entrou = pagamentos recebidos (pela data). Saiu = compras de crédito e despesas lançadas no Financeiro. Clique num mês da tabela para ver os detalhes.</p>${gbars(keys, [{ n: 'Entrou', c: '#3daa78', v: byM }, { n: 'Saiu', c: '#d55a55', v: outM }, { n: 'Sobrou', c: '#d0477b', v: Object.fromEntries(keys.map(k => [k, Math.max(0, sobM[k])])) }])}</div>
+  <div class="sks">${[['gr', brl(tot), 'entrou em ' + RY], ['rd', brl(totOut), 'saiu em ' + RY], [tot - totOut < 0 ? 'rd' : 'gr', brl(tot - totOut), 'sobrou em ' + RY], ['', brl(withV.length ? tot / withV.length : 0), 'média por mês' + (best ? ' · melhor: ' + mLab(best) : '')]].map(x => `<div class="sk ${x[0]}"><i></i><div><b>${x[1]}</b><small>${x[2]}</small></div></div>`).join('')}</div>
+  <div class="card"><h3>Entrou, saiu e sobrou em ${RY}</h3><p class="hint">Entrou = pagamentos recebidos (pela data). Saiu = compras de crédito e despesas lançadas no Financeiro. Clique num mês da tabela para ver os detalhes.</p>${gbars(chK, [{ n: 'Entrou', c: '#3daa78', v: byM }, { n: 'Saiu', c: '#d55a55', v: outM }, { n: 'Sobrou', c: '#d0477b', v: Object.fromEntries(keys.map(k => [k, Math.max(0, sobM[k])])) }])}</div>
   <div class="grid g2" style="margin-top:12px;align-items:start">
-    <div class="card"><h3>Meses de ${RY}</h3><div class="twrap"><table class="ktab" style="min-width:0"><thead><tr><th>Mês</th><th class="r">Pagtos</th><th class="r">Entrou</th><th class="r">Saiu</th><th class="r">Sobrou</th></tr></thead><tbody>${keys.slice().reverse().filter(k => k <= cur || byM[k]).map(k => `<tr class="rbm ${k == RM ? 'on' : ''}" data-rm="${k}"><td>${mLab(k)}${k == cur ? ' <span class="bdg p">atual</span>' : ''}</td><td class="r">${nM[k]}</td><td class="r">${brl(byM[k])}</td><td class="r">${outM[k] ? brl(outM[k]) : '—'}</td><td class="r ${sobM[k] < 0 ? 'neg' : ''}"><b>${brl(sobM[k])}</b></td></tr>`).join('')}</tbody><tfoot><tr><td><b>Total</b></td><td class="r"><b>${keys.reduce((n, k) => n + nM[k], 0)}</b></td><td class="r"><b>${brl(tot)}</b></td><td class="r"><b>${brl(totOut)}</b></td><td class="r ${tot - totOut < 0 ? 'neg' : ''}"><b>${brl(tot - totOut)}</b></td></tr></tfoot></table></div></div>
+    <div class="card"><h3>Meses de ${RY}</h3><div class="twrap"><table class="ktab" style="min-width:0"><thead><tr><th>Mês</th><th class="r">Pagtos</th><th class="r">Entrou</th><th class="r">Saiu</th><th class="r">Sobrou</th></tr></thead><tbody>${keys.slice().reverse().filter(k => k == cur || nM[k] || outM[k]).map(k => `<tr class="rbm ${k == RM ? 'on' : ''}" data-rm="${k}"><td>${mLab(k)}${k == cur ? ' <span class="bdg p">atual</span>' : ''}</td><td class="r">${nM[k]}</td><td class="r">${brl(byM[k])}</td><td class="r">${outM[k] ? brl(outM[k]) : '—'}</td><td class="r ${sobM[k] < 0 ? 'neg' : ''}"><b>${brl(sobM[k])}</b></td></tr>`).join('')}</tbody><tfoot><tr><td><b>Total</b></td><td class="r"><b>${keys.reduce((n, k) => n + nM[k], 0)}</b></td><td class="r"><b>${brl(tot)}</b></td><td class="r"><b>${brl(totOut)}</b></td><td class="r ${tot - totOut < 0 ? 'neg' : ''}"><b>${brl(tot - totOut)}</b></td></tr></tfoot></table></div></div>
     <div class="card"><h3>${mLab(RM)}</h3><p class="hint">Entrou ${brl(byM[RM] || 0)} · saiu ${brl(outM[RM] || 0)} · sobrou <b>${brl(sobM[RM] || 0)}</b> · ${list.length} pagamento(s)</p>
       ${Object.keys(bySv).length > 1 ? hbars(Object.entries(bySv).sort((a, b) => b[1] - a[1]), brl, '#3daa78') : ''}
-      ${(() => { const out = E.filter(e => (e.date || '').slice(0, 7) == RM); const pcx = pcv && !credM[RM] && RM <= curK && (byM[RM] || outM[RM]); return out.length || pcx ? `<h3 style="margin-top:16px">Saídas de ${mLab(RM)} · ${brl(outM[RM])}</h3><div class="twrap" style="margin-top:6px"><table class="ktab" style="min-width:0"><tbody>${out.map(e => `<tr><td>${fmtS(e.date)}</td><td>${esc(e.desc)}${e.sname ? ' <span class="muted">· ' + esc(e.sname) + '</span>' : ''}</td><td class="r">${brl(e.value)}</td></tr>`).join('')}${pcx ? `<tr><td>—</td><td class="muted">Pago nos painéis (valor digitado na aba Servidores)</td><td class="r">${brl(pcv)}</td></tr>` : ''}</tbody></table></div>` : '' })()}
+      ${(() => { const o = FO[RM] || finOut(RM), out = o.items; return out.length || o.fbOn ? `<h3 style="margin-top:16px">Saídas de ${mLab(RM)} · ${brl(o.total)}</h3><div class="twrap" style="margin-top:6px"><table class="ktab" style="min-width:0"><tbody>${out.map(e => `<tr><td>${fmtS(e.date)}</td><td>${esc(e.desc)}${e.sname ? ' <span class="muted">· ' + esc(e.sname) + '</span>' : ''}</td><td class="r">${brl(e.value)}</td></tr>`).join('')}${o.fbOn ? `<tr><td>—</td><td class="muted">Pago nos painéis (geral)${o.pm === 0 ? ' · não pagou neste mês' : ''}</td><td class="r">${brl(o.fb)}</td></tr>` : ''}</tbody></table></div>` : '' })()}
       ${list.length ? `<h3 style="margin-top:16px">Entradas de ${mLab(RM)}</h3><div class="twrap" style="margin-top:6px"><table class="ktab" style="min-width:0"><thead><tr><th>Data</th><th>Cliente</th><th>Servidor</th><th class="r">Valor</th><th></th></tr></thead><tbody>${list.map(x => `<tr><td>${fmtS(x.d)}</td><td>${esc(x.name)}${x.auto ? ' <span class="muted" title="Já estava como Recebido antes do histórico existir">*</span>' : ''}</td><td class="muted">${esc(x.sname)}</td><td class="r">${brl(x.v)}</td><td class="r"><button class="ia" data-rd="${esc(x.id)}" title="Apagar este registro">${SVG_DEL}</button></td></tr>`).join('')}</tbody></table></div>` : ''}</div>
   </div>
   <p class="muted" style="margin-top:12px">Todo "Recebido" marcado na aba Servidores (ou no Renovar) entra aqui com a data. Cada cliente volta sozinho para "A receber" no dia do vencimento dele; o que já foi recebido continua guardado aqui. Para o "Saiu" ficar certo, lance cada compra de crédito no Financeiro.</p>`;
@@ -1256,7 +1265,10 @@ function renderGeral() {
   const act = USERS.filter(u => daysLeft(u) > 0), soon = USERS.filter(u => { const d = daysLeft(u); return d > 0 && d <= 7 }), exp = USERS.filter(u => daysLeft(u) <= 0);
   const on24 = USERS.filter(u => u.last_seen && Date.now() - new Date(u.last_seen) < DAY).length;
   const devs = USERS.reduce((n, u) => n + Object.keys(u.devices || {}).length, 0);
-  $('#gStats').innerHTML = [['gr', act.length, 'contas ativas'], ['yl', soon.length, 'vencem em 7 dias'], ['rd', exp.length, 'vencidas'], ['pk', on24, 'usaram nas últimas 24 h'], ['', devs, 'aparelhos vinculados']].map(s => `<div class="st ${s[0]}"><b>${s[1]}</b><small>${s[2]}</small></div>`).join('');
+  const SK = (c, v, l, go) => `<${go ? `button data-gt="${go}"` : 'div'} class="sk ${c}"><i></i><div><b>${v}</b><small>${l}</small></div></${go ? 'button' : 'div'}>`;
+  $('#gStats').innerHTML = `<h2 class="gsec">App NTPlay</h2><div class="sks">${SK('gr', act.length, 'contas ativas · ' + devs + ' aparelho' + (devs == 1 ? '' : 's'), 'contas')}${SK(soon.length ? 'yl' : '', soon.length, 'vencem em 7 dias', 'contas')}${SK(exp.length ? 'rd' : '', exp.length, 'vencidas', 'contas')}${SK('', on24, 'usaram nas últimas 24 h', 'uso')}</div>`;
+  if (GLOADED && $('#gBiz')) { const R = allRows(), t = todayISO(), m = curMonth(), inV = sumV(finIn(m)), o = finOut(m), rcv = R.filter(x => !x.p.free && !x.p.paid), rv = rcv.reduce((n, x) => n + netOf(x.p), 0), ve = R.filter(x => rowInfo(x.p).k == 'exp').length, so = R.filter(x => rowInfo(x.p).k == 'soon').length;
+    $('#gBiz').innerHTML = `<h2 class="gsec">Painéis IPTV · ${esc(mLab(m))}</h2><div class="sks">${SK('gr', brl(inV), 'entrou no mês · sobrou ' + brl(inV - o.total), 'fin')}${SK(rv ? 'yl' : '', brl(rv), 'a receber · ' + rcv.length + ' cliente' + (rcv.length == 1 ? '' : 's'), 'fin')}${SK(ve ? 'rd' : '', ve, 'cliente' + (ve == 1 ? '' : 's') + ' vencido' + (ve == 1 ? '' : 's'), 'srv')}${SK(so ? 'yl' : '', so, 'vence' + (so == 1 ? '' : 'm') + ' em 7 dias · de ' + R.length + ' clientes', 'srv')}</div>` }
   $('#nCont').textContent = soon.length + exp.length ? soon.length + exp.length : '';
   const att = [...exp, ...soon].sort((a, b) => daysLeft(a) - daysLeft(b));
   $('#gSub').textContent = att.length ? att.length + (att.length > 1 ? ' contas precisam' : ' conta precisa') + ' de atenção.' : 'Tudo em dia. Nenhuma conta vencendo nos próximos 7 dias.';
