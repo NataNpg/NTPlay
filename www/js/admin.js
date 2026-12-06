@@ -675,24 +675,33 @@ const SVG_CHV = '<svg class="i" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></sv
 const curMonth = () => todayISO().slice(0, 7);
 function payAdd(next, sv, p, d) { withRec(next, r => r.payments.push({ id: gid(), d: d || todayISO(), pid: p.id, name: p.name, sid: sv.id, sname: sv.name, v: netOf(p) })) }
 function payDel(next, p) { withRec(next, r => { const m = curMonth(); for (let i = r.payments.length - 1; i >= 0; i--) if (r.payments[i].pid == p.id && r.payments[i].d.slice(0, 7) == m) { r.payments.splice(i, 1); break } }) }
+// data do pagamento quando não há paidAt (cliente marcado antes do histórico existir): renovação ou lançamento
+const payDateOf = p => p.paidAt || p.renewed || p.start || todayISO();
 const payExpired = p => p.paid && !p.free && p.exp && p.exp <= todayISO() && (p.paidAt || '') < p.exp;
 let PAY_BUSY = false;
 async function payCheck() {
   if (PAY_BUSY || !GLOADED) return; const r = REC(); if (!r.servers) return;
+  const byId = {}; r.servers.forEach(sv => (sv.plans || []).forEach(p => byId[p.id] = p));
+  const badAuto = x => x.auto && byId[x.pid] && !byId[x.pid].paidAt && payDateOf(byId[x.pid]) != x.d;
+  const fix = !(r.cfg || {}).payFix1 && (r.payments || []).some(badAuto);
   const first = !(r.cfg || {}).payLog, due = r.servers.some(sv => (sv.plans || []).some(payExpired));
-  if (!first && !due) return;
+  if (!first && !due && !fix) return;
   PAY_BUSY = true;
   try {
-    const next = clone(GROUPS); let n = 0;
+    const next = clone(GROUPS); let n = 0, n2 = 0;
     withRec(next, rc => {
-      const logIt = (sv, p) => { const pd = p.paidAt || todayISO(); if (!rc.payments.some(x => x.pid == p.id && x.d.slice(0, 7) >= pd.slice(0, 7))) rc.payments.push({ id: gid(), d: pd, pid: p.id, name: p.name, sid: sv.id, sname: sv.name, v: netOf(p), auto: 1 }) };
+      const logIt = (sv, p) => { const pd = payDateOf(p); if (!rc.payments.some(x => x.pid == p.id && x.d.slice(0, 7) >= pd.slice(0, 7))) rc.payments.push({ id: gid(), d: pd, pid: p.id, name: p.name, sid: sv.id, sname: sv.name, v: netOf(p), auto: 1 }) };
       rc.servers.forEach(sv => (sv.plans || []).forEach(p => {
         if (first && p.paid) logIt(sv, p); // primeira vez: guarda no histórico quem já estava Recebido
         if (payExpired(p)) { logIt(sv, p); p.paid = false; n++ } // venceu: volta para A receber (o valor fica nos Recebidos)
       }));
+      // conserta registros automáticos que ficaram com a data do dia da migração (06/12) em vez da data do lançamento/renovação
+      let fx = 0; if (!rc.cfg.payFix1) { const ids = {}; rc.servers.forEach(sv => (sv.plans || []).forEach(p => ids[p.id] = p));
+        rc.payments.forEach(x => { const p = ids[x.pid]; if (x.auto && p && !p.paidAt && payDateOf(p) != x.d) { x.d = payDateOf(p); fx++ } }); rc.cfg.payFix1 = 1 }
+      if (fx) n2 = fx;
       rc.cfg.payLog = 1; delete rc.cfg.month;
     });
-    await saveGroups(next, n ? `${n} cliente(s) chegaram no vencimento e voltaram para "A receber".` : '');
+    await saveGroups(next, [n ? `${n} cliente(s) chegaram no vencimento e voltaram para "A receber".` : '', n2 ? `${n2} pagamento(s) antigo(s) foram para a data certa (lançamento ou renovação).` : ''].filter(Boolean).join(' '));
   } catch (e) { } PAY_BUSY = false;
 }
 function renderSrv() {
