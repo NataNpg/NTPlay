@@ -924,59 +924,107 @@ function donutSvg(parts, center, sub) {
 }
 
 // --- financeiro ---
-let FEXP = false;
+/* Painel financeiro do mês escolhido (FM). Tudo pelo caixa: ENTROU = pagamentos registrados (data em que recebeu),
+   SAIU = despesas lançadas (compras de crédito e outras). Se no mês não houver compra de crédito lançada e houver
+   "pago nos painéis" digitado na aba Servidores, esse valor entra como saída do mês (para não ficar zerado). */
 const CATS = ['Crédito de painel', 'Internet', 'Anúncio', 'Equipamento', 'Outros'];
-function finData(keys) {
-  const z = () => Object.fromEntries(keys.map(k => [k, 0])), rec = z(), cost = z(), disc = z(), exp = z(), first = keys[0], last = keys[keys.length - 1];
-  allRows().forEach(({ p }) => {
-    const nt = netOf(p), mo = Math.max(1, +p.months || 1);
-    if (!p.exp) { keys.forEach(k => { rec[k] += nt / mo; cost[k] += (p.cost || 0) / mo; disc[k] += discOf(p) / mo }); return }
-    // "paid" vale para o ciclo atual (lançado até o vencimento). Não pago = cobrar já (mês atual).
-    // Vencido: a renovação é esperada agora (uma vez). Em dia: renovações a partir do vencimento.
-    if (p.exp < todayISO()) { rec[first] += nt; cost[first] += p.cost || 0; disc[first] += discOf(p); return }
-    if (!p.paid) rec[first] += nt;
-    for (let d = p.exp, g = 0; mKey(d) <= last && g < 60; g++, d = addMonths(d, mo)) {
-      const k = mKey(d); if (!(k in rec)) continue;
-      rec[k] += nt; cost[k] += p.cost || 0; disc[k] += discOf(p);
-    }
-  });
-  (REC().expenses || []).forEach(e => { const k = mKey(e.date || ''); if (k in exp) exp[k] += e.value || 0 });
-  const pc = panelCost(); if (pc != null) keys.forEach(k => cost[k] = pc);
-  return { rec, cost, disc, exp };
+let FM = null;
+function finIn(k) { return (REC().payments || []).filter(x => (x.d || '').slice(0, 7) == k) }
+function finOut(k) {
+  const items = (REC().expenses || []).filter(e => (e.date || '').slice(0, 7) == k), pcv = panelCost();
+  const hasCred = items.some(e => e.cat == CATS[0]), fb = pcv && !hasCred && k <= curMonth() && (finIn(k).length || items.length) ? pcv : 0;
+  return { items, fb, total: items.reduce((n, e) => n + (e.value || 0), 0) + fb };
 }
+const sumV = l => l.reduce((n, x) => n + (x.v || 0), 0);
+const pct = (a, b) => b ? Math.round((a - b) / Math.abs(b) * 100) : null;
+const delta = (a, b, inv) => { const d = pct(a, b); if (d == null || !isFinite(d)) return '<span class="muted">sem mês anterior</span>'; const up = d >= 0, good = inv ? !up : up; return `<span class="${d == 0 ? 'muted' : good ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${Math.abs(d)}%</span> <span class="muted">vs mês anterior</span>` };
 function renderFin() {
   if (!GLOADED || !$('#fBody')) return;
-  const keys = monthKeys(todayISO(), 6), cur = keys[0], D = finData(keys), rows = allRows(), E = REC().expenses || [];
-  const late = rows.filter(x => !x.p.paid && x.p.exp && x.p.exp < todayISO()), paidNow = rows.filter(x => x.p.paid).reduce((n, x) => n + netOf(x.p), 0);
-  const rcvAll = rows.filter(x => !x.p.paid).reduce((n, x) => n + netOf(x.p), 0), lateV = late.reduce((n, x) => n + netOf(x.p), 0);
-  const res = D.rec[cur] - D.cost[cur] - D.exp[cur];
-  // despesas dos últimos 6 meses (o que já foi gasto)
-  const back = monthKeys(addMonths(todayISO().slice(0, 7) + '-01', -5), 6), eb = Object.fromEntries(back.map(k => [k, 0]));
-  E.forEach(e => { const k = mKey(e.date || ''); if (k in eb) eb[k] += e.value || 0 });
-  const bySrv = srvList().map(sv => [sv.name, (sv.plans || []).reduce((n, p) => n + (p.paid ? 0 : netOf(p)), 0)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
-  const sorted = [...E].sort((a, b) => (b.date || '').localeCompare(a.date || '')), shown = FEXP ? sorted : sorted.slice(0, 12);
-  $('#fBody').innerHTML = `<div class="stats">${[['yl', brl(rcvAll), 'a receber (todos)'], [lateV ? 'rd' : '', brl(lateV), late.length + ' atrasado(s)'], ['gr', brl(paidNow), 'já recebido (ciclo atual)'], ['', brl(D.cost[cur]), 'custo dos painéis em ' + mLab(cur)], ['', brl(D.exp[cur]), 'despesas em ' + mLab(cur)], ['', brl(D.disc[cur]), 'descontos em ' + mLab(cur)], [res < 0 ? 'rd' : 'pk', brl(res), 'resultado previsto em ' + mLab(cur)]].map(x => `<div class="st ${x[0]}"><b>${x[1]}</b><small>${x[2]}</small></div>`).join('')}</div>
-  <div class="card"><h3>Próximos 6 meses</h3><p class="hint">Pelo vencimento de cada cliente: quanto entra, quanto vai para os painéis, despesas lançadas e descontos dados. Pagamentos atrasados entram no mês atual.</p>
-    ${gbars(keys, [{ n: 'A receber', c: '#3daa78', v: D.rec }, { n: 'Custo dos painéis', c: '#5c9bd1', v: D.cost }, { n: 'Despesas', c: '#d55a55', v: D.exp }, { n: 'Descontos', c: '#d39b32', v: D.disc }])}</div>
-  <div class="grid g2" style="margin-top:12px;align-items:start">
-    <div class="card"><h3>Para onde vai o dinheiro em ${mLab(cur)}</h3><p class="hint">Do valor cheio cobrado no mês.</p>${donutSvg([['Custo dos painéis', D.cost[cur], '#5c9bd1'], ['Despesas', D.exp[cur], '#d55a55'], ['Descontos', D.disc[cur], '#d39b32'], ['Sobra', Math.max(0, res), '#3daa78']], brl(D.rec[cur] + D.disc[cur]).replace(',00', ''), 'cobrado no mês')}</div>
-    <div class="card"><h3>A receber por servidor</h3><p class="hint">Clientes ainda marcados como "A receber".</p>${bySrv.length ? hbars(bySrv, brl, '#3daa78') : '<p class="muted">Nada a receber.</p>'}
-      <h3 style="margin-top:18px">Despesas nos últimos 6 meses</h3>${hbars(back.map(k => [mLab(k), eb[k]]), brl, '#d55a55')}</div>
+  const cur = curMonth(); if (!FM) FM = cur;
+  const prevK = addMonths(FM + '-01', -1).slice(0, 7), t = todayISO();
+  const inL = finIn(FM), inV = sumV(inL), out = finOut(FM), lucro = inV - out.total, marg = inV ? Math.round(lucro / inV * 100) : null;
+  const inP = sumV(finIn(prevK)), outP = finOut(prevK).total, lucP = inP - outP;
+  // contas a receber (agora) e previsão
+  const rows = allRows().filter(x => !x.p.free);
+  const aRec = rows.filter(x => !x.p.paid && x.p.exp).sort((a, b) => a.p.exp.localeCompare(b.p.exp));
+  const atras = aRec.filter(x => x.p.exp < t), aRecV = aRec.reduce((n, x) => n + netOf(x.p), 0), atrV = atras.reduce((n, x) => n + netOf(x.p), 0);
+  const in30 = new Date(new Date(t + "T12:00:00").getTime() + 30 * DAY).toLocaleDateString("en-CA", { timeZone: SP }), prox = rows.filter(x => x.p.paid && x.p.exp && x.p.exp >= t && x.p.exp <= in30).sort((a, b) => a.p.exp.localeCompare(b.p.exp)), proxV = prox.reduce((n, x) => n + netOf(x.p), 0);
+  const endM = addMonths(cur + '-01', 1);
+  const prevM = rows.filter(x => x.p.exp && ((!x.p.paid) || (x.p.exp >= t && x.p.exp < endM))).filter(x => x.p.exp < endM).reduce((n, x) => n + netOf(x.p), 0);
+  // 12 meses até o mês escolhido
+  const first = [...(REC().payments || []).map(x => x.d), ...(REC().expenses || []).map(x => x.date)].filter(Boolean).sort()[0] || FM + '-01', span = Math.min(12, Math.max(6, monthKeys(first, 13).indexOf(FM) + 1 || 12)), keys = monthKeys(addMonths(FM + '-01', -(span - 1)), span), E = {}, S = {}, L = {};
+  keys.forEach(k => { E[k] = sumV(finIn(k)); S[k] = finOut(k).total; L[k] = Math.max(0, E[k] - S[k]) });
+  const cred = out.items.filter(e => e.cat == CATS[0]).reduce((n, e) => n + e.value, 0) + out.fb, outras = out.total - cred;
+  const bySv = srvList().map(sv => { const e = sumV(inL.filter(x => x.sid == sv.id)), c = out.items.filter(x => x.sid == sv.id).reduce((n, x) => n + x.value, 0), n = (sv.plans || []).filter(p => !p.free).length; return { sv, e, c, n } }).filter(x => x.e || x.c || x.n);
+  const byCat = {}; out.items.forEach(e => byCat[e.cat || 'Outros'] = (byCat[e.cat || 'Outros'] || 0) + e.value); if (out.fb) byCat['Painéis (valor digitado)'] = (byCat['Painéis (valor digitado)'] || 0) + out.fb;
+  const isCur = FM == cur, kpi = (cls, v, lab, sub) => `<div class="fk ${cls}"><small>${lab}</small><b>${v}</b><div class="fs">${sub || ''}</div></div>`;
+  const rowBtn = (x, label) => `${x.p.wa ? `<a class="ia wai" href="${esc(waLink(x.p, x.sv))}" target="_blank" rel="noopener" title="Cobrar no WhatsApp">${SVG_WA}</a>` : ''}<button class="bt sm" data-fr="${esc(x.sv.id)}|${esc(x.p.id)}">${label}</button>`;
+  $('#fBody').innerHTML = `
+  <div class="fnav"><button class="bt sm" data-fm="-1" aria-label="Mês anterior">‹</button><b>${esc(MES_L[+FM.slice(5, 7) - 1])} de ${FM.slice(0, 4)}</b><button class="bt sm" data-fm="1" ${FM >= cur ? 'disabled' : ''} aria-label="Próximo mês">›</button>${isCur ? '' : '<button class="bt sm" data-fm="0">Mês atual</button>'}
+    <span class="sp"></span><button class="bt" data-fa="rec"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Lançar recebimento</button><button class="bt pk" data-fa="desp"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>Lançar despesa</button></div>
+  <div class="fkpis">
+    ${kpi('gr', brl(inV), 'Entrou', delta(inV, inP))}
+    ${kpi('rd', brl(out.total), 'Saiu', delta(out.total, outP, 1))}
+    ${kpi(lucro < 0 ? 'rd' : 'gr', brl(lucro), lucro < 0 ? 'Prejuízo' : 'Lucro', (marg != null ? `margem <b>${marg}%</b> · ` : '') + delta(lucro, lucP))}
+    ${kpi('yl', brl(aRecV), 'A receber agora', aRec.length + ' cliente' + (aRec.length == 1 ? '' : 's'))}
+    ${kpi(atrV ? 'rd' : '', brl(atrV), 'Atrasado', atras.length ? atras.length + ' vencido' + (atras.length == 1 ? '' : 's') + ' sem pagar' : 'ninguém atrasado')}
+    ${kpi('', brl(proxV), 'Vence em 30 dias', prox.length + ' renovaç' + (prox.length == 1 ? 'ão' : 'ões') + ' previst' + (prox.length == 1 ? 'a' : 'as'))}
   </div>
-  <div class="card" style="margin-top:12px"><h3>Despesas</h3><p class="hint">Tudo o que sai: compra de créditos nos painéis (escolha o servidor), internet, anúncios, etc. Entra no resultado do mês na aba Recebidos.</p>
-    <div class="row" style="margin-bottom:12px"><label class="f" style="flex:0 1 150px">Data<input class="in" type="date" id="eD" value="${todayISO()}"></label><label class="f" style="flex:2 1 200px">Descrição<input class="in" id="eT" maxlength="80" placeholder="ex.: 100 créditos Playdragon"></label>
-      <label class="f">Categoria<select class="in" id="eC">${CATS.map(c => `<option>${c}</option>`).join('')}</select></label><label class="f" id="eSl">Servidor<select class="in" id="eS">${srvList().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label><label class="f" style="flex:0 1 130px">Valor (R$)<input class="in" id="eV" inputmode="decimal" placeholder="0,00"></label><button class="bt pk" id="eAdd" style="flex:0 0 auto">Lançar</button></div>
-    ${E.length ? `<div class="twrap"><table class="ktab"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th class="r">Valor</th><th></th></tr></thead><tbody>${shown.map(e => `<tr><td>${fmtISO(e.date)}</td><td>${esc(e.desc)}</td><td class="muted">${esc(e.cat || '')}${e.sname ? ' · ' + esc(e.sname) : ''}</td><td class="r">${brl(e.value)}</td><td class="r"><button class="ia" data-ed="${esc(e.id)}" title="Apagar">${SVG_DEL}</button></td></tr>`).join('')}</tbody><tfoot><tr><td colspan="3"><b>Total lançado</b></td><td class="r"><b>${brl(E.reduce((n, e) => n + (e.value || 0), 0))}</b></td><td></td></tr></tfoot></table></div>${sorted.length > 12 ? `<button class="bt sm" id="eMore" style="margin-top:8px">${FEXP ? 'Mostrar menos' : 'Mostrar todas (' + sorted.length + ')'}</button>` : ''}` : '<p class="muted">Nenhuma despesa lançada.</p>'}</div>`;
-  $('#eAdd').onclick = () => {
-    const date = $('#eD').value, desc = $('#eT').value.trim(), value = money($('#eV').value);
-    if (!date || !desc) return toast('Preencha a data e a descrição.', 1); if (!value) return toast('Informe o valor.', 1);
-    const cat = $('#eC').value, sv = cat == CATS[0] ? srvList().find(x => x.id == $('#eS').value) : null;
-    saveRec(r => r.expenses.push({ id: gid(), date, desc, cat, value, ...(sv ? { sid: sv.id, sname: sv.name } : {}) }), 'Despesa lançada.');
-  };
-  { const c = $('#eC'), sl = $('#eSl'), t = () => sl.classList.toggle('hide', c.value != CATS[0]); c.onchange = t; t() }
-  $$('[data-ed]', $('#fBody')).forEach(b => b.onclick = async () => { if (!await confirmBox('Apagar despesa', 'Esta despesa será apagada.', 'Apagar', 1)) return; saveRec(r => r.expenses = r.expenses.filter(e => e.id != b.dataset.ed), 'Despesa apagada.') });
-  const mb = $('#eMore'); if (mb) mb.onclick = () => { FEXP = !FEXP; renderFin() };
+  <div class="fgrid">
+    <div class="card"><h3>Fluxo de caixa · últimos ${keys.length} meses</h3><p class="hint">Quanto entrou, quanto saiu e quanto sobrou em cada mês.</p>${gbars(keys, [{ n: 'Entrou', c: '#3daa78', v: E }, { n: 'Saiu', c: '#d55a55', v: S }, { n: 'Sobrou', c: '#d0477b', v: L }])}</div>
+    <div class="card"><h3>Para onde foi o dinheiro</h3><p class="hint">${esc(mLab(FM))}: do que entrou, quanto foi para cada lugar.</p>${inV || out.total ? donutSvg([['Créditos de painel', cred, '#5c9bd1'], ['Outras despesas', outras, '#d39b32'], ['Lucro', Math.max(0, lucro), '#3daa78']], brl(inV).replace(',00', ''), 'entrou') : '<p class="muted">Nada lançado neste mês.</p>'}</div>
+  </div>
+  <div class="fgrid">
+    <div class="card"><div class="fh"><h3>Contas a receber</h3><span class="bdg y">${brl(aRecV)}</span></div><p class="hint">Clientes que ainda não pagaram, do mais atrasado para o mais novo.</p>
+      ${aRec.length ? `<div class="twrap"><table class="ktab ft"><thead><tr><th>Cliente</th><th>Vence</th><th class="r">Valor</th><th></th></tr></thead><tbody>${aRec.map(x => { const i = rowInfo(x.p); return `<tr><td><b>${esc(x.p.name)}</b><small class="muted" style="display:block">${esc(x.sv.name)}</small></td><td>${fmtS(x.p.exp)}<br><span class="bdg ${i.cls}">${esc(i.lab)}</span></td><td class="r"><b>${brl(netOf(x.p))}</b></td><td class="r fa">${rowBtn(x, 'Recebi')}</td></tr>` }).join('')}</tbody></table></div>` : '<p class="ok">Ninguém devendo. 👍</p>'}</div>
+    <div class="card"><div class="fh"><h3>Próximos vencimentos</h3><span class="bdg n">${brl(proxV)}</span></div><p class="hint">Clientes em dia que renovam nos próximos 30 dias: o que deve entrar.</p>
+      ${prox.length ? `<div class="twrap"><table class="ktab ft"><thead><tr><th>Cliente</th><th>Vence</th><th class="r">Valor</th></tr></thead><tbody>${prox.map(x => `<tr><td><b>${esc(x.p.name)}</b><small class="muted" style="display:block">${esc(x.sv.name)}</small></td><td>${fmtS(x.p.exp)} <span class="muted">· ${esc(rowInfo(x.p).lab.toLowerCase())}</span></td><td class="r">${brl(netOf(x.p))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma renovação nos próximos 30 dias.</p>'}</div>
+  </div>
+  <div class="fgrid">
+    <div class="card"><div class="fh"><h3>Despesas de ${esc(mLab(FM))}</h3><span class="bdg r">${brl(out.total)}</span></div>
+      ${Object.keys(byCat).length ? hbars(Object.entries(byCat).sort((a, b) => b[1] - a[1]), brl, '#d55a55') : ''}
+      ${out.items.length || out.fb ? `<div class="twrap" style="margin-top:10px"><table class="ktab ft"><tbody>${out.items.sort((a, b) => b.date.localeCompare(a.date)).map(e => `<tr><td>${fmtS(e.date)}</td><td>${esc(e.desc)}<small class="muted" style="display:block">${esc(e.cat || '')}${e.sname ? ' · ' + esc(e.sname) : ''}</small></td><td class="r">${brl(e.value)}</td><td class="r"><button class="ia" data-fd="${esc(e.id)}" title="Apagar">${SVG_DEL}</button></td></tr>`).join('')}${out.fb ? `<tr><td>—</td><td>Pago nos painéis<small class="muted" style="display:block">valor digitado na aba Servidores (sai quando você lança uma compra de crédito)</small></td><td class="r">${brl(out.fb)}</td><td></td></tr>` : ''}</tbody></table></div>` : '<p class="muted">Nenhuma despesa neste mês. Use <b>Lançar despesa</b>.</p>'}</div>
+    <div class="card"><h3>Resultado por servidor</h3><p class="hint">${esc(mLab(FM))}: o que entrou de cada painel e o que você gastou em créditos nele.</p>
+      ${bySv.length ? `<div class="twrap"><table class="ktab ft"><thead><tr><th>Servidor</th><th class="r">Clientes</th><th class="r">Entrou</th><th class="r">Créditos</th><th class="r">Sobrou</th></tr></thead><tbody>${bySv.sort((a, b) => (b.e - b.c) - (a.e - a.c)).map(x => `<tr><td>${esc(x.sv.name)}</td><td class="r">${x.n}</td><td class="r">${brl(x.e)}</td><td class="r">${x.c ? brl(x.c) : '—'}</td><td class="r ${x.e - x.c < 0 ? 'neg' : ''}"><b>${brl(x.e - x.c)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Sem movimento.</p>'}
+      ${out.fb ? '<p class="muted" style="margin-top:8px">O valor digitado dos painéis não é de um servidor específico, por isso não entra nesta tabela.</p>' : ''}</div>
+  </div>
+  <p class="muted" style="margin-top:12px">Entrou = pagamentos registrados pela data em que você recebeu (Renovar · recebi, ou Recebido). Saiu = despesas lançadas. O histórico completo de cada ano fica na aba Recebidos.</p>`;
 }
+const MES_L = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+function despBox() {
+  return new Promise(res => modal(`<h3>Lançar despesa</h3>
+    <div class="row"><label class="f" style="flex:0 1 160px">Data<input class="in" type="date" data-f="d" value="${todayISO()}"></label><label class="f">Valor (R$)<input class="in" data-f="v" inputmode="decimal" placeholder="0,00"></label></div>
+    <label class="f">Categoria<select class="in" data-f="c">${CATS.map(c => `<option>${c}</option>`).join('')}</select></label>
+    <label class="f" data-sl>Servidor (de qual painel comprou os créditos)<select class="in" data-f="s">${srvList().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
+    <label class="f">Descrição<input class="in" data-f="t" maxlength="80" placeholder="ex.: 10 créditos"></label>
+    <div class="acts"><button class="bt" data-no>Cancelar</button><button class="bt pk" data-ok>Lançar</button></div>`, m => {
+    const f = k => $(`[data-f="${k}"]`, m), tg = () => $('[data-sl]', m).classList.toggle('hide', f('c').value != CATS[0]); f('c').onchange = tg; tg();
+    $('[data-no]', m).onclick = () => { closeModal(); res(null) };
+    $('[data-ok]', m).onclick = () => {
+      const date = f('d').value, value = money(f('v').value), cat = f('c').value, sv = cat == CATS[0] ? srvList().find(x => x.id == f('s').value) : null;
+      if (!date) return toast('Informe a data.', 1); if (!value) return toast('Informe o valor.', 1);
+      const desc = f('t').value.trim() || (sv ? 'Créditos ' + sv.name : cat);
+      closeModal(); res({ id: gid(), date, desc, cat, value, ...(sv ? { sid: sv.id, sname: sv.name } : {}) });
+    };
+    f('v').focus();
+  }));
+}
+$('#t-fin').onclick = async e => {
+  const nv = e.target.closest('[data-fm]'); if (nv) { const d = +nv.dataset.fm; FM = d ? addMonths(FM + '-01', d).slice(0, 7) : curMonth(); if (FM > curMonth()) FM = curMonth(); return renderFin() }
+  const a = e.target.closest('[data-fa]');
+  if (a && a.dataset.fa == 'desp') { const o = await despBox(); if (!o) return; FM = o.date.slice(0, 7); return saveRec(r => r.expenses.push(o), 'Despesa lançada.') }
+  if (a && a.dataset.fa == 'rec') { const o = await rcbAddBox(); if (!o) return; FM = o.d.slice(0, 7); return saveRec(r => r.payments.push(o), 'Recebimento lançado.') }
+  const dl = e.target.closest('[data-fd]'); if (dl) { if (!await confirmBox('Apagar despesa', 'Esta despesa será apagada.', 'Apagar', 1)) return; return saveRec(r => r.expenses = r.expenses.filter(x => x.id != dl.dataset.fd), 'Despesa apagada.') }
+  const rc = e.target.closest('[data-fr]');
+  if (rc) { // "Recebi" em contas a receber = renovar como pago
+    const [sid, pid] = rc.dataset.fr.split('|'), next = clone(GROUPS); let sv, p; withSrv(next, l => { sv = l.find(x => x.id == sid); p = sv && (sv.plans || []).find(x => x.id == pid) }); if (!p) return;
+    const base = p.exp && p.exp > todayISO() ? p.exp : todayISO(), nx = addMonths(base, p.months || 1);
+    const ch = await renewBox(p, nx); if (!ch) return;
+    p.exp = nx; p.renewed = todayISO(); delete p.warned;
+    if (ch == 'pago') { p.paid = true; p.paidAt = todayISO(); payAdd(next, sv, p) } else if (ch == 'ja') p.paid = true; else p.paid = false;
+    return saveGroups(next, 'Renovado até ' + fmtISO(nx) + (ch == 'pago' ? '. Recebido ' + brl(netOf(p)) + '.' : '.'));
+  }
+};
 
 // --- recebidos (histórico por mês e ano) ---
 let RY = null, RM = null;
