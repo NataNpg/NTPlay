@@ -610,12 +610,15 @@ function moveBox(p, sv, others) {
     <label class="f" style="display:flex;align-items:flex-start;gap:8px;color:var(--tx)"><input type="radio" name="mk" value="1" checked style="margin-top:3px"><span>Manter o vencimento${left != null ? ` — os ${left} dia(s) que faltam passam para o servidor novo` : ''}</span></label>
     <label class="f" style="display:flex;align-items:flex-start;gap:8px;color:var(--tx)"><input type="radio" name="mk" value="0" style="margin-top:3px"><span>Começar do zero — novo período de ${p.months || 1} mês a partir da data da mudança</span></label>
     <p class="muted" id="mvP"></p>
+    ${p.free ? '' : `<div class="hide" id="mvPay"><p class="muted" style="margin-bottom:6px">Começar do zero é um mês novo. Ele pagou este mês novo?</p>
+      <label class="f" style="display:flex;align-items:center;gap:8px;color:var(--tx)"><input type="radio" name="mp" value="pago" checked>Recebi ${brl(netOf(p))} (registra o pagamento na data da mudança)</label>
+      <label class="f" style="display:flex;align-items:center;gap:8px;color:var(--tx)"><input type="radio" name="mp" value="aberto">Ainda não, fica a receber</label></div>`}
     <div class="acts"><button class="bt" data-no>Cancelar</button><button class="bt pk" data-ok>Mudar</button></div>`, m => {
     const f = k => $(`[data-f="${k}"]`, m), keep = () => $('input[name="mk"]:checked', m).value == '1';
-    const prev = () => { const e = keep() ? p.exp : addMonths(f('d').value || todayISO(), p.months || 1); $('#mvP', m).textContent = e ? 'No servidor novo vai vencer em ' + fmtISO(e) + '.' : '' };
+    const prev = () => { const e = keep() ? p.exp : addMonths(f('d').value || todayISO(), p.months || 1); $('#mvP', m).textContent = e ? 'No servidor novo vai vencer em ' + fmtISO(e) + '.' : ''; const mp = $('#mvPay', m); if (mp) mp.classList.toggle('hide', keep()) };
     $$('input[name="mk"]', m).forEach(r => r.onchange = prev); f('d').oninput = prev; prev();
     $('[data-no]', m).onclick = () => { closeModal(); res(null) };
-    $('[data-ok]', m).onclick = () => { if (!f('d').value) return toast('Informe a data da mudança.', 1); closeModal(); res({ to: f('to').value, d: f('d').value, keep: keep() }) };
+    $('[data-ok]', m).onclick = () => { if (!f('d').value) return toast('Informe a data da mudança.', 1); closeModal(); res({ to: f('to').value, d: f('d').value, keep: keep(), pay: keep() || p.free ? '' : ($('input[name="mp"]:checked', m) || {}).value }) };
   }));
 }
 /* Informações de acesso: o texto que o painel do servidor gera ("Detalhes do Cliente"), colado como está. */
@@ -843,8 +846,10 @@ $('#t-srv').onclick = async e => {
     const base = p.exp && p.exp > todayISO() ? p.exp : todayISO(), nx = addMonths(base, p.months || 1);
     const ch = p.free ? (await confirmBox('Renovar ' + p.name, `Cliente grátis. Vencimento passa de ${fmtISO(p.exp)} para ${fmtISO(nx)}.`, 'Renovar') ? 'free' : null) : await renewBox(p, nx); if (!ch) return;
     p.exp = nx; p.renewed = todayISO(); delete p.warned;
-    if (ch == 'pago') { if (!p.paid) { p.paid = true; p.paidAt = todayISO(); payAdd(next, sv, p) } else p.paidAt = todayISO() }
-    else p.paid = false;
+    // cada renovação paga é um pagamento novo (mesmo que o cliente estivesse como Recebido do mês anterior)
+    if (ch == 'pago') { p.paid = true; p.paidAt = todayISO(); payAdd(next, sv, p) }
+    else if (ch == 'ja') p.paid = true;
+    else if (ch != 'free') p.paid = false;
     if (ch == 'free') return saveGroups(next, 'Renovado até ' + fmtISO(nx) + ' (grátis).');
     return saveGroups(next, 'Renovado até ' + fmtISO(nx) + (ch == 'pago' ? '. Recebido ' + brl(netOf(p)) + '.' : '. Marcado como a receber.'));
   }
@@ -856,6 +861,7 @@ $('#t-srv').onclick = async e => {
     p.moves = (p.moves || []).concat({ d: o.d, from: sv.id, fromName: sv.name, to: dest.id, keep: o.keep });
     if (!o.keep) { p.start = o.d; p.exp = addMonths(o.d, p.months || 1) }
     dest.plans.push(p);
+    if (o.pay == 'pago') { p.paid = true; p.paidAt = o.d; payAdd(next, dest, p, o.d) } else if (o.pay == 'aberto') p.paid = false;
     return saveGroups(next, p.name + ' foi para ' + dest.name + (p.exp ? ', vence ' + fmtISO(p.exp) : '') + '.');
   }
   if (act == 'pinfo') { const o = await infoBox(p, sv); if (o == null) return; p.info = o; p.infoAt = Date.now(); return saveGroups(next, o ? 'Informações salvas.' : 'Informações apagadas.') }
@@ -1003,12 +1009,17 @@ function renderRcb() {
   <p class="muted" style="margin-top:12px">Todo "Recebido" marcado na aba Servidores (ou no Renovar) entra aqui com a data. Cada cliente volta sozinho para "A receber" no dia do vencimento dele; o que já foi recebido continua guardado aqui. Para o "Saiu" ficar certo, lance cada compra de crédito no Financeiro.</p>`;
 }
 function renewBox(p, nx) {
+  // último pagamento registrado deste cliente: se for recente (10 dias), pode ser o mesmo desta renovação
+  const lp = (REC().payments || []).filter(x => x.pid == p.id).sort((a, b) => b.d.localeCompare(a.d))[0];
+  const recent = lp && (Date.now() - new Date(lp.d + 'T12:00:00-03:00')) / DAY <= 10;
   return new Promise(res => modal(`<h3>Renovar ${esc(p.name)}</h3>
-    <p class="muted">Vencimento passa de ${fmtISO(p.exp)} para <b>${fmtISO(nx)}</b> (+${p.months || 1} mês). ${p.paid ? 'Ele já está como Recebido; o pagamento registrado continua.' : 'Você já recebeu o pagamento desta renovação?'}</p>
-    <div class="acts">${p.paid ? '<button class="bt" data-no>Cancelar</button><button class="bt pk" data-pg>Renovar</button>' : `<button class="bt" data-no>Cancelar</button><button class="bt" data-ab>Renovar · a receber</button><button class="bt pk" data-pg>Renovar · recebi ${brl(netOf(p))}</button>`}</div>`, m => {
+    <p class="muted">Vencimento passa de ${fmtISO(p.exp)} para <b>${fmtISO(nx)}</b> (+${p.months || 1} mês).</p>
+    <p class="muted">${recent ? `Já existe um pagamento dele registrado em <b>${fmtISO(lp.d)}</b> (${brl(lp.v)}). Se esta renovação é desse mesmo pagamento, escolha "já registrado". Se ele pagou de novo, escolha "recebi".` : 'Você já recebeu o pagamento desta renovação?'}</p>
+    <div class="acts"><button class="bt" data-no>Cancelar</button>${recent ? `<button class="bt" data-ja>Renovar · já registrado</button>` : `<button class="bt" data-ab>Renovar · a receber</button>`}<button class="bt pk" data-pg>Renovar · recebi ${brl(netOf(p))}</button></div>`, m => {
     $('[data-no]', m).onclick = () => { closeModal(); res(null) };
     $('[data-pg]', m).onclick = () => { closeModal(); res('pago') };
     const ab = $('[data-ab]', m); if (ab) ab.onclick = () => { closeModal(); res('aberto') };
+    const ja = $('[data-ja]', m); if (ja) ja.onclick = () => { closeModal(); res('ja') };
   }));
 }
 function rcbAddBox() {
